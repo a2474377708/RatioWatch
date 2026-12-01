@@ -39,6 +39,7 @@ public class QWin {
         int X, int Y, int cx, int cy, uint uFlags);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left, Top, Right, Bottom; }
 }
@@ -46,6 +47,18 @@ public class QWin {
 
 [void][QWin]::SetProcessDPIAware()
 
+# ---------------------------------------------------------------
+# 判断当前是不是「游戏 / 全屏应用」：
+#   SHQueryUserNotificationState：2 BUSY(全屏应用) · 3 D3D_FULL_SCREEN(游戏)
+#   是的话照弹，但**不置顶、不遮挡、不用你点**（会排在游戏窗口后面）；
+#   不是的话（浏览器、刷视频、桌面）→ 直接置顶，反正不影响。
+# ---------------------------------------------------------------
+$inGame = $false
+$quns = 5
+try {
+    [void][QWin]::SHQueryUserNotificationState([ref]$quns)
+    if ($quns -eq 2 -or $quns -eq 3) { $inGame = $true }
+} catch { }
 
 [System.Drawing.Color]$accentColor = [System.Drawing.ColorTranslator]::FromHtml($Accent)
 $ink  = [System.Drawing.Color]::FromArgb(28, 32, 40)
@@ -249,26 +262,25 @@ $strip.Add_Click({ $form.Close() })
 $form.Add_Click({ $form.Close() })
 
 $form.Add_Shown({
-    if ($Force) {
-        # 强提醒：置顶 + 抢前台
+    if ($inGame) {
+        # 游戏 / 全屏应用中：照弹，但不置顶、不抢焦点、排在游戏窗口后面
+        # （不遮挡画面，也不需要你去点掉，退出游戏自然就看到）
+        $fg = [QWin]::GetForegroundWindow()
+        if ($fg -ne [IntPtr]::Zero) {
+            $script:behindFg = [QWin]::SetWindowPos($form.Handle, $fg, 0, 0, 0, 0,
+                0x0001 -bor 0x0002 -bor 0x0010)               # NOSIZE|NOMOVE|NOACTIVATE
+        }
+    } elseif ($Force) {
+        # 普通场景 + 强提醒：置顶并抢前台
         $form.TopMost = $true
         [void][QWin]::BringWindowToTop($form.Handle)
         [void][QWin]::SetForegroundWindow($form.Handle)
     } else {
-        # 弱提醒：卡片插到「当前焦点窗口」的正后方 —— 看得见但不挡路，不抢焦点
-        $fg = [QWin]::GetForegroundWindow()
-        $fgTopmost = $false
-        if ($fg -ne [IntPtr]::Zero) {
-            $ex = [QWin]::GetWindowLong($fg, -20)            # GWL_EXSTYLE
-            $fgTopmost = (($ex -band 0x8) -ne 0)             # WS_EX_TOPMOST
-        }
-        if ($fg -ne [IntPtr]::Zero -and -not $fgTopmost) {
-            $script:behindFg = [QWin]::SetWindowPos($form.Handle, $fg, 0, 0, 0, 0,
-                0x0001 -bor 0x0002 -bor 0x0010)               # NOSIZE|NOMOVE|NOACTIVATE
-        }
+        # 普通场景 + 弱提醒：置顶显示（不会挡事），焦点留在你原来的窗口
+        $form.TopMost = $true
         if ($prev -ne [IntPtr]::Zero) {
             Start-Sleep -Milliseconds 80
-            [void][QWin]::SetForegroundWindow($prev)          # 焦点原样还回去
+            [void][QWin]::SetForegroundWindow($prev)
         }
     }
 })
@@ -301,6 +313,8 @@ if ($Report -ne "") {
             handle = [int]$form.Handle; visible = [bool]$form.Visible
             topmost = [bool]$form.TopMost; items = $items.Count
             behindFg = [bool]$script:behindFg
+            inGame = [bool]$inGame
+            quns = $quns
             w = $form.Width; h = $form.Height; x = $form.Bounds.X; y = $form.Bounds.Y
         }
         $info | ConvertTo-Json | Set-Content -Path $Report -Encoding UTF8
