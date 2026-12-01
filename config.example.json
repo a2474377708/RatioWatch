@@ -4,8 +4,8 @@
     "把本文件复制为 config.json 再填账号；或者直接双击「一键开始.bat」，首次运行会引导你填。",
     "username / password 也可以写成 env:环境变量名，避免密码明文落盘（例如 env:AGENTROUTER_PASS）。",
     "auth 可选 password（默认：账密优先，失败回落 cookie）或 cookie（反过来）。",
-    "enabled：总开关。false = 停用全部签到与检测（面板顶部那个开关就是改它；手动登录配置不受影响）。",
-    "schedule.signin：每天签到的时间点，可写多个；schedule.watch_every：每几小时检测一次倍率，可填 0.5（半小时）~24。",
+    "enabled：总开关。false = 停用全部签到与检测，并同时禁用 Windows 计划任务（面板顶部开关就是改它；手动登录配置不受影响）。",
+    "schedule.signin：每天签到的时间点，可写多个；schedule.watch_every：每隔多少分钟检测一次倍率，30~1440（60 = 1 小时）。",
     "notify.signin / notify.price：enabled 控制开关，strong=true 为强提醒（置顶抢前台），false 为弱提醒（安静显示、点一下才关）。",
     "alert.types：哪些变动类型会触发提醒。",
     "notify.game_processes：额外认定为「游戏」的进程名（窗口化无边框的游戏自动判定不一定准，把你游戏的可执行文件名填进来，比如 [\"cs2\", \"valheim\"]）。",
@@ -36,7 +36,7 @@
       "09:05",
       "21:05"
     ],
-    "watch_every": 1
+    "watch_every": 60
   },
   "notify": {
     "signin": {

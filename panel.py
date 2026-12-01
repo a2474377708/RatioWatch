@@ -113,8 +113,19 @@ def _save_notify(signin_mode, price_mode) -> tuple[bool, str]:
     return True, "已保存：" + "，".join(labels)
 
 
+def _watch_minutes(raw) -> int:
+    """把配置里的检测间隔读成分钟：新版直接是分钟；旧版(<=24)按小时换算。"""
+    try:
+        v = int(round(float(raw)))
+    except (TypeError, ValueError):
+        return 60
+    if v <= 24:                       # 旧版小时制
+        v *= 60
+    return v if 30 <= v <= 1440 else 60
+
+
 def _save_schedule(times, every) -> tuple[bool, str]:
-    """校验并写入 config.json 的 schedule（签到时间点 + 检测间隔小时）。"""
+    """校验并写入 config.json 的 schedule（签到时间点 + 检测间隔分钟）。"""
     cleaned = []
     for t in (times or []):
         t = str(t).strip()
@@ -127,21 +138,17 @@ def _save_schedule(times, every) -> tuple[bool, str]:
     if not cleaned:
         return False, "至少填一个签到时间"
     try:
-        n = float(str(every).strip())
+        n = int(round(float(str(every).strip())))
     except (TypeError, ValueError):
-        return False, "检测间隔要填数字（可填 0.5 表示半小时）"
-    n = round(n, 2)
-    if not 0.5 <= n <= 24:
-        return False, "检测间隔只能 0.5~24 小时（最短半小时）"
-    if abs(n - round(n)) < 1e-9:
-        n = int(round(n))                      # 整数存成 int，配置更干净
+        return False, "检测间隔要填分钟数（例如 60 = 1 小时，30 = 半小时）"
+    if not 30 <= n <= 1440:
+        return False, "检测间隔只能 30~1440 分钟（最短半小时，最长一天）"
     cfg = _load_config()
     cfg["schedule"] = {"signin": sorted(set(cleaned)), "watch_every": n}
     tmp = CONFIG_PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, CONFIG_PATH)
-    label = f"{n:g}"
-    return True, f"已保存：签到 {' / '.join(sorted(set(cleaned)))}，每 {label} 小时检测"
+    return True, f"已保存：签到 {' / '.join(sorted(set(cleaned)))}，每 {n} 分钟检测"
 
 
 def _save_site_config(site: str, fields: dict) -> tuple[bool, str]:
@@ -255,7 +262,9 @@ class Handler(BaseHTTPRequestHandler):
                 "config": _config_summary(),
                 "runtime": runtime,
                 "browser_profile": (BASE_DIR / ".browser" / "anyrouter").exists(),
-                "schedule": (_load_config().get("schedule") or {}),
+                "schedule": {**(_load_config().get("schedule") or {}),
+                             "watch_every": _watch_minutes(
+                                 (_load_config().get("schedule") or {}).get("watch_every"))},
                 "notify": (_load_config().get("notify") or {}),
                 "enabled": _load_config().get("enabled", True),
                 "server_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -358,8 +367,27 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as exc:                 # noqa: BLE001
                 self._json({"ok": False, "message": f"写入失败：{exc}"}, 500)
                 return
-            self._json({"ok": True,
-                        "message": "总功能已启用" if enabled else "总功能已停用（签到与检测都不再自动运行）"})
+            # 联动计划任务：关掉就连任务一起禁用，避免空跑触发；打开则恢复
+            base = "总功能已启用" if enabled else "总功能已停用（签到与检测都不再运行）"
+            try:
+                proc = subprocess.run(
+                    [sys.executable, "-X", "utf8", str(SETUP_TASK),
+                     "--enable" if enabled else "--disable"],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=60, cwd=str(BASE_DIR))
+                if proc.returncode == 0:
+                    self._json({"ok": True, "message": base + "，计划任务已同步"
+                                + ("启用" if enabled else "禁用")})
+                else:
+                    tail = (proc.stderr or proc.stdout or "").strip().splitlines()
+                    why = tail[-1] if tail else f"退出码 {proc.returncode}"
+                    self._json({"ok": True,
+                                "message": base + "；但计划任务没切换（" + why[:80]
+                                + "）。可双击「安装定时任务.bat」或手动禁用任务"})
+            except Exception as exc:              # noqa: BLE001
+                self._json({"ok": True,
+                            "message": base + "；但计划任务没切换（" + type(exc).__name__
+                            + "），可双击「安装定时任务.bat」重试"})
         elif path == "/api/schedule":
             times = payload.get("times") or []
             every = payload.get("every")
