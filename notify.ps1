@@ -51,6 +51,23 @@ public class QWin {
 [void][QWin]::SetProcessDPIAware()
 
 # ---------------------------------------------------------------
+# 同一时间只保留最新一张卡片：新通知来了就把上一张关掉（连它的托盘图标一起收走），
+# 否则提醒一多会堆一屏幕、托盘里也一堆铃铛。
+# ---------------------------------------------------------------
+$lockFile = Join-Path $PSScriptRoot ".card.lock"
+try {
+    if (Test-Path $lockFile) {
+        $oldPid = 0
+        [void][int]::TryParse((Get-Content -Raw -Path $lockFile -ErrorAction SilentlyContinue), [ref]$oldPid)
+        if ($oldPid -gt 0 -and $oldPid -ne $PID) {
+            $old = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
+            if ($old -and $old.ProcessName -eq "powershell") { Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    Set-Content -Path $lockFile -Value $PID -Encoding ASCII
+} catch { }
+
+# ---------------------------------------------------------------
 # 判断「现在是不是在玩游戏」——三层判定，任一成立即视为游戏：
 #   1) SHQueryUserNotificationState = 2(全屏应用) / 3(D3D 独占全屏)
 #   2) 前台窗口铺满整个显示器（不是工作区）+ 没有标题栏/边框（窗口化无边框全屏）
@@ -419,19 +436,46 @@ if ($Seconds -gt 0) {
 #   右键「打开面板」→ 打开 http://127.0.0.1:8778/
 #   右键「关闭提醒」→ 等于点掉卡片
 # ---------------------------------------------------------------
+function New-RoundedPath([double]$x, [double]$y, [double]$w, [double]$h, [double]$r) {
+    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $p.AddArc($x, $y, $r * 2, $r * 2, 180, 90)
+    $p.AddArc($x + $w - $r * 2, $y, $r * 2, $r * 2, 270, 90)
+    $p.AddArc($x + $w - $r * 2, $y + $h - $r * 2, $r * 2, $r * 2, 0, 90)
+    $p.AddArc($x, $y + $h - $r * 2, $r * 2, $r * 2, 90, 90)
+    $p.CloseFigure()
+    return $p
+}
+
 $tray = $null
 try {
+    # 128px 上画铃铛，再高质量缩到 32px（直接画 32 会糊）
+    $big = New-Object System.Drawing.Bitmap(128, 128)
+    $gB = [System.Drawing.Graphics]::FromImage($big)
+    $gB.SmoothingMode = "AntiAlias"
+    $gB.Clear([System.Drawing.Color]::Transparent)
+    $brBg = New-Object System.Drawing.SolidBrush($accentColor)
+    $gB.FillPath($brBg, (New-RoundedPath 2 2 124 124 30))
+
+    $brW = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+    $bell = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $bell.AddArc(40, 26, 48, 48, 180, 180)
+    $bell.AddLine(88, 50, 88, 76)
+    $bell.AddLine(88, 76, 40, 76)
+    $bell.AddLine(40, 76, 40, 50)
+    $bell.CloseFigure()
+    $gB.FillPath($brW, $bell)
+    $gB.FillPath($brW, (New-RoundedPath 32 72 64 14 7))    # 底沿
+    $gB.FillEllipse($brW, 56, 88, 16, 14)                  # 铃舌
+    $gB.Dispose()
+
     $icoBmp = New-Object System.Drawing.Bitmap(32, 32)
     $gIco = [System.Drawing.Graphics]::FromImage($icoBmp)
-    $gIco.SmoothingMode = "AntiAlias"
-    $brC = New-Object System.Drawing.SolidBrush($accentColor)
-    $gIco.FillEllipse($brC, 1, 1, 30, 30)
-    $fIco = New-Object System.Drawing.Font("Microsoft YaHei UI", 18, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
-    $brW = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
-    $sfIco = New-Object System.Drawing.StringFormat
-    $sfIco.Alignment = "Center"; $sfIco.LineAlignment = "Center"
-    $gIco.DrawString("!", $fIco, $brW, (New-Object System.Drawing.RectangleF(0, 0, 32, 32)), $sfIco)
+    $gIco.InterpolationMode = "HighQualityBicubic"
+    $gIco.PixelOffsetMode = "HighQuality"
+    $gIco.DrawImage($big, 0, 0, 32, 32)
     $gIco.Dispose()
+    $big.Dispose()
+    if ($env:RW_TRAY_PNG) { $icoBmp.Save($env:RW_TRAY_PNG, [System.Drawing.Imaging.ImageFormat]::Png) }
 
     $tray = New-Object System.Windows.Forms.NotifyIcon
     $tray.Icon = [System.Drawing.Icon]::FromHandle($icoBmp.GetHicon())
