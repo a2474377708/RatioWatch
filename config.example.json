@@ -5,7 +5,8 @@
     "auth 可选 password（默认：账密优先，失败回落 cookie）或 cookie（反过来）。",
     "schedule.signin：每天签到的时间点，可写多个；schedule.watch_every：每几小时检测一次倍率。",
     "notify.signin / notify.price：enabled 控制开关，strong=true 为强提醒（置顶抢前台），false 为弱提醒（安静显示、点一下才关）。",
-    "alert.types：哪些变动类型会触发提醒。"
+    "alert.types：哪些变动类型会触发提醒。",
+    "notify.game_processes：额外认定为「游戏」的进程名（窗口化无边框的游戏自动判定不一定准，把你游戏的可执行文件名填进来，比如 [\"cs2\", \"valheim\"]）。"
   ],
   "sites": {
     "anyrouter": {
@@ -28,12 +29,22 @@
     }
   },
   "schedule": {
-    "signin": ["09:05", "21:05"],
+    "signin": [
+      "09:05",
+      "21:05"
+    ],
     "watch_every": 1
   },
   "notify": {
-    "signin": { "enabled": true, "strong": false },
-    "price": { "enabled": true, "strong": true }
+    "signin": {
+      "enabled": true,
+      "strong": false
+    },
+    "price": {
+      "enabled": true,
+      "strong": true
+    },
+    "game_processes": []
   },
   "alert": {
     "enabled": true,

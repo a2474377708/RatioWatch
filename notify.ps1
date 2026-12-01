@@ -40,6 +40,9 @@ public class QWin {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
     [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(
+        IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+    [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr hWnd, out int pid);
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left, Top, Right, Bottom; }
 }
@@ -48,17 +51,67 @@ public class QWin {
 [void][QWin]::SetProcessDPIAware()
 
 # ---------------------------------------------------------------
-# 判断当前是不是「游戏 / 全屏应用」：
-#   SHQueryUserNotificationState：2 BUSY(全屏应用) · 3 D3D_FULL_SCREEN(游戏)
-#   是的话照弹，但**不置顶、不遮挡、不用你点**（会排在游戏窗口后面）；
-#   不是的话（浏览器、刷视频、桌面）→ 直接置顶，反正不影响。
+# 判断「现在是不是在玩游戏」——三层判定，任一成立即视为游戏：
+#   1) SHQueryUserNotificationState = 2(全屏应用) / 3(D3D 独占全屏)
+#   2) 前台窗口铺满整个显示器（不是工作区）+ 没有标题栏/边框（窗口化无边框全屏）
+#   3) 前台进程名命中 config.notify.game_processes 里的名单
+# 浏览器 / 播放器明确排除（它们「随时可以暂停」，属于可以正常弹的场景）。
+# 游戏中：照弹，但排在游戏窗口后面，不置顶、不抢焦点。
 # ---------------------------------------------------------------
 $inGame = $false
+$gameWhy = "none"
 $quns = 5
-try {
-    [void][QWin]::SHQueryUserNotificationState([ref]$quns)
-    if ($quns -eq 2 -or $quns -eq 3) { $inGame = $true }
-} catch { }
+$fgProc = ""
+$fgClass = ""
+
+try { [void][QWin]::SHQueryUserNotificationState([ref]$quns) } catch { }
+if ($quns -eq 2 -or $quns -eq 3) { $inGame = $true; $gameWhy = "quns=$quns" }
+
+$fgw = [QWin]::GetForegroundWindow()
+$fgFull = $false
+$fgBare = $false                      # 无标题栏 / 无边框
+if (-not $inGame -and $fgw -ne [IntPtr]::Zero) {
+    $rc = New-Object QWin+RECT
+    if ([QWin]::GetWindowRect($fgw, [ref]$rc)) {
+        $mon = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $fgFull = ($rc.Left -le $mon.Left) -and ($rc.Top -le $mon.Top) -and
+                  ($rc.Right -ge $mon.Right) -and ($rc.Bottom -ge $mon.Bottom)
+    }
+    $style = [QWin]::GetWindowLong($fgw, -16)             # GWL_STYLE
+    $fgBare = (($style -band 0x00C00000) -eq 0)           # 没有 WS_CAPTION 就当作无边框
+    $sb = New-Object System.Text.StringBuilder 256
+    [void][QWin]::GetClassName($fgw, $sb, 256)
+    $fgClass = $sb.ToString()
+    $fgPid = 0
+    [void][QWin]::GetWindowThreadProcessId($fgw, [ref]$fgPid)
+    try { $fgProc = (Get-Process -Id $fgPid -ErrorAction Stop).ProcessName } catch { }
+
+    # 明确「不是游戏」的进程：浏览器、播放器
+    $softList = 'chrome|msedge|firefox|brave|opera|vivaldi|bilibili|vlc|potplayer|mpc-hc|mpc-be|qqplayer|wmplayer|explorer|code|idea|pycharm|notepad|windowsterminal|wt'
+    $isSoft = $fgProc -match $softList -or $fgClass -match 'Chrome_WidgetWin|MozillaWindowClass|ApplicationFrameWindow|Notepad'
+
+    # 用户自定义游戏名单
+    $userGames = @()
+    try {
+        $cfgPath = Join-Path $PSScriptRoot "config.json"
+        if (Test-Path $cfgPath) {
+            $c = Get-Content -Raw -Path $cfgPath -Encoding UTF8 | ConvertFrom-Json
+            if ($c.notify -and $c.notify.game_processes) { $userGames = @($c.notify.game_processes) }
+        }
+    } catch { }
+    $hitUser = $false
+    foreach ($g in $userGames) {
+        if ($g -and $fgProc -match [regex]::Escape(($g -replace '\.exe$', ''))) { $hitUser = $true }
+    }
+
+    # 常见游戏窗口类名（Unity / Unreal / SDL / GLFW / 自绘 等）
+    $gameClass = $fgClass -match 'UnityPlayer|UnrealWindow|SDL_app|GLFW|RiotWindowClass|CEF-OSC-WIDGET|Valve001|TXWindow'
+
+    if ($hitUser) { $inGame = $true; $gameWhy = "user-list:$fgProc" }
+    elseif (-not $isSoft -and $fgFull -and $fgBare) { $inGame = $true; $gameWhy = "borderless-full:$fgProc" }
+    elseif (-not $isSoft -and $fgFull -and $gameClass) { $inGame = $true; $gameWhy = "game-class:$fgClass" }
+}
+
 
 [System.Drawing.Color]$accentColor = [System.Drawing.ColorTranslator]::FromHtml($Accent)
 $ink  = [System.Drawing.Color]::FromArgb(28, 32, 40)
@@ -314,6 +367,12 @@ if ($Report -ne "") {
             topmost = [bool]$form.TopMost; items = $items.Count
             behindFg = [bool]$script:behindFg
             inGame = [bool]$inGame
+            gameWhy = $gameWhy
+            fgProc = $fgProc
+            fgClass = $fgClass
+            fgFull = [bool]$fgFull
+            fgBare = [bool]$fgBare
+            fgSoft = [bool]$isSoft
             quns = $quns
             w = $form.Width; h = $form.Height; x = $form.Bounds.X; y = $form.Bounds.Y
         }
