@@ -38,30 +38,13 @@ public class QWin {
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
         int X, int Y, int cx, int cy, uint uFlags);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left, Top, Right, Bottom; }
 }
 "@
 
 [void][QWin]::SetProcessDPIAware()
-
-# 前台是全屏 / 无边框全屏时，直接不弹（否则会在后面堆一个看不见的窗口）
-$isFull = $false
-$fg0 = [QWin]::GetForegroundWindow()
-if ($fg0 -ne [IntPtr]::Zero) {
-    $rc0 = New-Object QWin+RECT
-    if ([QWin]::GetWindowRect($fg0, [ref]$rc0)) {
-        $a0 = ($rc0.Right - $rc0.Left) * ($rc0.Bottom - $rc0.Top)
-        $wa0 = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-        $sa0 = $wa0.Width * $wa0.Height
-        if ($sa0 -gt 0 -and ($a0 / $sa0) -gt 0.96) { $isFull = $true }
-    }
-}
-if ($isFull -and -not $Force) {
-    $line = "{0} [skip-fullscreen] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Title
-    try { Add-Content -Path (Join-Path $PSScriptRoot "notify.log") -Value $line -Encoding UTF8 } catch { }
-    exit 0
-}
 
 
 [System.Drawing.Color]$accentColor = [System.Drawing.ColorTranslator]::FromHtml($Accent)
@@ -266,13 +249,27 @@ $strip.Add_Click({ $form.Close() })
 $form.Add_Click({ $form.Close() })
 
 $form.Add_Shown({
-    $form.TopMost = $true
     if ($Force) {
+        # 强提醒：置顶 + 抢前台
+        $form.TopMost = $true
         [void][QWin]::BringWindowToTop($form.Handle)
         [void][QWin]::SetForegroundWindow($form.Handle)
-    } elseif ($prev -ne [IntPtr]::Zero) {
-        Start-Sleep -Milliseconds 100
-        [void][QWin]::SetForegroundWindow($prev)     # 焦点还回去，不打断
+    } else {
+        # 弱提醒：卡片插到「当前焦点窗口」的正后方 —— 看得见但不挡路，不抢焦点
+        $fg = [QWin]::GetForegroundWindow()
+        $fgTopmost = $false
+        if ($fg -ne [IntPtr]::Zero) {
+            $ex = [QWin]::GetWindowLong($fg, -20)            # GWL_EXSTYLE
+            $fgTopmost = (($ex -band 0x8) -ne 0)             # WS_EX_TOPMOST
+        }
+        if ($fg -ne [IntPtr]::Zero -and -not $fgTopmost) {
+            $script:behindFg = [QWin]::SetWindowPos($form.Handle, $fg, 0, 0, 0, 0,
+                0x0001 -bor 0x0002 -bor 0x0010)               # NOSIZE|NOMOVE|NOACTIVATE
+        }
+        if ($prev -ne [IntPtr]::Zero) {
+            Start-Sleep -Milliseconds 80
+            [void][QWin]::SetForegroundWindow($prev)          # 焦点原样还回去
+        }
     }
 })
 
@@ -303,6 +300,7 @@ if ($Report -ne "") {
         $info = [ordered]@{
             handle = [int]$form.Handle; visible = [bool]$form.Visible
             topmost = [bool]$form.TopMost; items = $items.Count
+            behindFg = [bool]$script:behindFg
             w = $form.Width; h = $form.Height; x = $form.Bounds.X; y = $form.Bounds.Y
         }
         $info | ConvertTo-Json | Set-Content -Path $Report -Encoding UTF8
