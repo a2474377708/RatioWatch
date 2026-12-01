@@ -121,7 +121,7 @@
   .schedline select{border:1px solid #dfe4ec;border-radius:8px;padding:6px 8px;
                     font-size:12.5px;font-family:inherit;color:var(--ink);background:#fff}
   .schedline .unit{font-size:12.5px;color:var(--muted)}
-  .warntext{color:#C0392B;font-weight:600}
+  .warntext{color:#D93F3F;font-weight:600;background:#FDECEC;border-radius:4px;padding:1px 5px}
   .schedhint{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.6}
   .schedhint b{color:var(--ink-2,#3b4457);font-weight:600}
 
@@ -254,14 +254,14 @@
       <span class="schedtitle">通知</span>
       <label>签到</label>
       <select id="nf-signin">
-        <option value="weak">弱提醒（不置顶）</option>
-        <option value="strong">强提醒（置顶）</option>
+        <option value="weak">弱提醒（5 秒后退到后面）</option>
+        <option value="strong">强提醒（置顶抢前台）</option>
         <option value="off">关闭</option>
       </select>
       <label>倍率变动</label>
       <select id="nf-price">
-        <option value="weak">弱提醒（不置顶）</option>
-        <option value="strong">强提醒（置顶）</option>
+        <option value="weak">弱提醒（5 秒后退到后面）</option>
+        <option value="strong">强提醒（置顶抢前台）</option>
         <option value="off">关闭</option>
       </select>
       <span class="wspacer"></span>
