@@ -73,23 +73,29 @@ def notify(title: str, body: str = "", seconds: int = 0, shot: str = "",
         payload["shot"] = shot
     payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
-    base_args = (f'-NoProfile -ExecutionPolicy Bypass -File "{SCRIPT}" '
-                 f'-Json "{payload_path}"')
+    # 用 VBS 以「窗口样式 0（隐藏）」拉起 PowerShell：
+    # 之前走 .cmd + start，会额外闪出一个黑控制台窗口（管理员身份时标题显示「管理员:」）。
+    vbs = tmpdir / f"quiet-notify-{stamp}.vbs"
+    inner = (f'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden '
+             f'-File "{SCRIPT}" -Json "{payload_path}"')
+    vbs.write_text(
+        'Set sh = CreateObject("WScript.Shell")' + chr(13) + chr(10)
+        + 'sh.Run "' + ps + ' ' + inner.replace('"', '""') + '", 0, False'
+        + chr(13) + chr(10),
+        encoding="ascii")
 
     try:
-        launcher = tmpdir / f"quiet-notify-{stamp}.cmd"
-        launcher.write_text("@echo off" + chr(10) + "start " + chr(34) + chr(34) + " "
-                            + f'"{ps}" ' + base_args + chr(10), encoding="ascii")
-        subprocess.Popen(["explorer.exe", str(launcher)], close_fds=True)
+        subprocess.Popen(["explorer.exe", str(vbs)], close_fds=True)
         _log(f"[card] {title} | {body}")
         return "card"
     except Exception as exc:            # noqa: BLE001
         _log(f"[explorer失败] {type(exc).__name__}: {exc}")
 
-    # 兜底：直接拉起
-    for flags in (NO_WINDOW | BREAKAWAY, NO_WINDOW, 0):
+    # 兜底：直接拉起（CREATE_NO_WINDOW，同样不留控制台）
+    for flags in (NO_WINDOW | BREAKAWAY, NO_WINDOW):
         try:
             subprocess.Popen([ps, "-NoProfile", "-ExecutionPolicy", "Bypass",
+                              "-WindowStyle", "Hidden",
                               "-File", str(SCRIPT), "-Json", str(payload_path)],
                              cwd=str(BASE_DIR), close_fds=True, creationflags=flags)
             _log(f"[card-direct flags={flags}] {title} | {body}")
