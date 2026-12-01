@@ -397,6 +397,7 @@ if ($Report -ne "") {
             fgBare = [bool]$fgBare
             fgSoft = [bool]$isSoft
             quns = $quns
+            tray = [bool]$script:trayOk
             w = $form.Width; h = $form.Height; x = $form.Bounds.X; y = $form.Bounds.Y
         }
         $info | ConvertTo-Json | Set-Content -Path $Report -Encoding UTF8
@@ -412,5 +413,60 @@ if ($Seconds -gt 0) {
     $auto.Start()
 }
 
+# ---------------------------------------------------------------
+# 托盘图标：这条提醒没被点掉之前一直挂在托盘，卡片退到后面也能看见
+#   左键 / 右键「显示提醒」→ 把卡片叫回最前
+#   右键「打开面板」→ 打开 http://127.0.0.1:8778/
+#   右键「关闭提醒」→ 等于点掉卡片
+# ---------------------------------------------------------------
+$tray = $null
+try {
+    $icoBmp = New-Object System.Drawing.Bitmap(32, 32)
+    $gIco = [System.Drawing.Graphics]::FromImage($icoBmp)
+    $gIco.SmoothingMode = "AntiAlias"
+    $brC = New-Object System.Drawing.SolidBrush($accentColor)
+    $gIco.FillEllipse($brC, 1, 1, 30, 30)
+    $fIco = New-Object System.Drawing.Font("Microsoft YaHei UI", 18, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+    $brW = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
+    $sfIco = New-Object System.Drawing.StringFormat
+    $sfIco.Alignment = "Center"; $sfIco.LineAlignment = "Center"
+    $gIco.DrawString("!", $fIco, $brW, (New-Object System.Drawing.RectangleF(0, 0, 32, 32)), $sfIco)
+    $gIco.Dispose()
+
+    $tray = New-Object System.Windows.Forms.NotifyIcon
+    $tray.Icon = [System.Drawing.Icon]::FromHandle($icoBmp.GetHicon())
+    $tip = $Title
+    if ($tip.Length -gt 60) { $tip = $tip.Substring(0, 60) }
+    $tray.Text = $tip
+    $tray.Visible = $true
+
+    $showCard = {
+        try {
+            $form.WindowState = "Normal"
+            [void][QWin]::ShowWindow($form.Handle, 5)
+            [void][QWin]::BringWindowToTop($form.Handle)
+            [void][QWin]::SetForegroundWindow($form.Handle)
+        } catch { }
+    }
+
+    $menu = New-Object System.Windows.Forms.ContextMenuStrip
+    $miShow = $menu.Items.Add("显示这条提醒")
+    $miShow.Add_Click($showCard)
+    $miPanel = $menu.Items.Add("打开面板")
+    $miPanel.Add_Click({ try { Start-Process "http://127.0.0.1:8778/" } catch { } })
+    $miClose = $menu.Items.Add("关闭提醒")
+    $miClose.Add_Click({ $form.Close() })
+    $tray.ContextMenuStrip = $menu
+    $tray.Add_MouseClick({ param($s, $e) if ($e.Button -eq "Left") { & $showCard } })
+    $script:trayOk = $true
+} catch {
+    $script:trayOk = $false
+}
+
 $form.ShowDialog() | Out-Null
+
+if ($tray) {
+    $tray.Visible = $false
+    $tray.Dispose()
+}
 $form.Dispose()
