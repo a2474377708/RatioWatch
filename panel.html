@@ -435,7 +435,7 @@ document.addEventListener('click', async ev => {
     toast(r.message || '已保存'); $('output').open = true; refresh(); return;
   }
 
-  if (watch){
+  if ('watch' in t.dataset){
     const r = await post('/api/watch', {});
     toast(r.message || '已开始'); $('output').open = true; refresh(); return;
   }
