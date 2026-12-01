@@ -75,34 +75,33 @@ def notify(title: str, body: str = "", seconds: int = 0, shot: str = "",
         payload["report"] = os.environ["RW_REPORT"]
     payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
-    # 经 explorer 起一个 .cmd，让进程挂在资源管理器下面（父进程退出也不会被回收）；
-    # 黑控制台由 notify.ps1 开头自己隐藏，窗体正常显示。
+    # 直接用 CREATE_NO_WINDOW 起 PowerShell：全程没有控制台进程参与，
+    # 所以不会闪黑窗（之前走 .cmd + start，cmd 和 PowerShell 各弹一次黑框）。
+    args = [ps, "-NoProfile", "-ExecutionPolicy", "Bypass",
+            "-File", str(SCRIPT), "-Json", str(payload_path)]
+    last = None
+    for flags in (NO_WINDOW | BREAKAWAY, NO_WINDOW):
+        try:
+            subprocess.Popen(args, cwd=str(BASE_DIR), close_fds=True, creationflags=flags)
+            _log(f"[card] {title} | {body}")
+            return "card"
+        except OSError as exc:
+            last = exc
+    _log(f"[card直接启动失败] {type(last).__name__}: {last}")
+
+    # 最后的兜底：交给 explorer 跑 .cmd（会有一次黑框闪现，但至少能弹出来）
     launcher = tmpdir / f"quiet-notify-{stamp}.cmd"
     launcher.write_text("@echo off" + chr(10) + "start " + chr(34) + chr(34) + " "
                         + f'"{ps}" -NoProfile -ExecutionPolicy Bypass '
                         + f'-File "{SCRIPT}" -Json "{payload_path}"' + chr(10),
                         encoding="ascii")
-
     try:
         subprocess.Popen(["explorer.exe", str(launcher)], close_fds=True)
-        _log(f"[card] {title} | {body}")
+        _log(f"[card-fallback] {title} | {body}")
         return "card"
     except Exception as exc:            # noqa: BLE001
-        _log(f"[explorer失败] {type(exc).__name__}: {exc}")
-
-    # 兜底：直接拉起（CREATE_NO_WINDOW，同样不留控制台）
-    for flags in (NO_WINDOW | BREAKAWAY, NO_WINDOW):
-        try:
-            subprocess.Popen([ps, "-NoProfile", "-ExecutionPolicy", "Bypass",
-                              
-                              "-File", str(SCRIPT), "-Json", str(payload_path)],
-                             cwd=str(BASE_DIR), close_fds=True, creationflags=flags)
-            _log(f"[card-direct flags={flags}] {title} | {body}")
-            return "card"
-        except OSError as exc:
-            last = exc
-    _log(f"[card失败] {type(last).__name__}: {last}")
-    return "none"
+        _log(f"[card失败] {type(exc).__name__}: {exc}")
+        return "none"
 
 
 def main() -> int:

@@ -45,6 +45,25 @@ public class QWin {
 
 [void][QWin]::SetProcessDPIAware()
 
+# 前台是全屏 / 无边框全屏时，直接不弹（否则会在后面堆一个看不见的窗口）
+$isFull = $false
+$fg0 = [QWin]::GetForegroundWindow()
+if ($fg0 -ne [IntPtr]::Zero) {
+    $rc0 = New-Object QWin+RECT
+    if ([QWin]::GetWindowRect($fg0, [ref]$rc0)) {
+        $a0 = ($rc0.Right - $rc0.Left) * ($rc0.Bottom - $rc0.Top)
+        $wa0 = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        $sa0 = $wa0.Width * $wa0.Height
+        if ($sa0 -gt 0 -and ($a0 / $sa0) -gt 0.96) { $isFull = $true }
+    }
+}
+if ($isFull -and -not $Force) {
+    $line = "{0} [skip-fullscreen] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Title
+    try { Add-Content -Path (Join-Path $PSScriptRoot "notify.log") -Value $line -Encoding UTF8 } catch { }
+    exit 0
+}
+
+
 [System.Drawing.Color]$accentColor = [System.Drawing.ColorTranslator]::FromHtml($Accent)
 $ink  = [System.Drawing.Color]::FromArgb(28, 32, 40)
 $dim  = [System.Drawing.Color]::FromArgb(138, 146, 160)
@@ -247,31 +266,14 @@ $strip.Add_Click({ $form.Close() })
 $form.Add_Click({ $form.Close() })
 
 $form.Add_Shown({
-    $fg = [QWin]::GetForegroundWindow()
-    $fullscreen = $false
-    if ($fg -ne [IntPtr]::Zero) {
-        $rc = New-Object QWin+RECT
-        if ([QWin]::GetWindowRect($fg, [ref]$rc)) {
-            $area = ($rc.Right - $rc.Left) * ($rc.Bottom - $rc.Top)
-            $screenArea = $wa.Width * $wa.Height
-            if ($screenArea -gt 0 -and ($area / $screenArea) -gt 0.96) { $fullscreen = $true }
-        }
-    }
-    $script:fullscreenFg = $fullscreen
-
+    $form.TopMost = $true
     if ($Force) {
-        $form.TopMost = $true
         [void][QWin]::BringWindowToTop($form.Handle)
         [void][QWin]::SetForegroundWindow($form.Handle)
-    } elseif (-not $fullscreen) {
-        # 前台不是全屏应用：置顶显示，但不抢焦点（否则还是会被最大化窗口盖住）
-        $form.TopMost = $true
-        if ($prev -ne [IntPtr]::Zero) {
-            Start-Sleep -Milliseconds 100
-            [void][QWin]::SetForegroundWindow($prev)
-        }
+    } elseif ($prev -ne [IntPtr]::Zero) {
+        Start-Sleep -Milliseconds 100
+        [void][QWin]::SetForegroundWindow($prev)     # 焦点还回去，不打断
     }
-    # 前台是全屏（游戏/全屏视频）：保持不置顶，等切出来再看
 })
 
 $keep = New-Object System.Windows.Forms.Timer
@@ -301,7 +303,6 @@ if ($Report -ne "") {
         $info = [ordered]@{
             handle = [int]$form.Handle; visible = [bool]$form.Visible
             topmost = [bool]$form.TopMost; items = $items.Count
-            fullscreenFg = [bool]$script:fullscreenFg
             w = $form.Width; h = $form.Height; x = $form.Bounds.X; y = $form.Bounds.Y
         }
         $info | ConvertTo-Json | Set-Content -Path $Report -Encoding UTF8
