@@ -291,6 +291,7 @@ class Handler(BaseHTTPRequestHandler):
                     "error": snap.get("error", ""),
                 }
             self._json({"events": (changes.get("events") or [])[-40:],
+                        "batch": changes.get("batch", ""),
                         "updated": changes.get("updated", ""),
                         "last_run": wstate.get("last_run", ""),
                         "sites": summary})
@@ -357,12 +358,13 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     tail = (proc.stderr or proc.stdout or "").strip().splitlines()
                     why = tail[-1] if tail else f"退出码 {proc.returncode}"
-                    self._json({"ok": False,
-                                "message": msg + "；但重排任务失败：" + why[:120]
-                                + "（可在你自己的账户下双击 安装定时任务.bat 重试）"}, 500)
+                    self._json({"ok": True,
+                                "message": msg + "；但计划任务没更新（" + why[:100]
+                                + "）。请在你自己的账户下双击「安装定时任务.bat」重试"})
             except Exception as exc:          # noqa: BLE001
-                self._json({"ok": False,
-                            "message": msg + "；重排任务时出错：" + type(exc).__name__}, 500)
+                self._json({"ok": True,
+                            "message": msg + "；但计划任务没更新（" + type(exc).__name__
+                            + "），可双击「安装定时任务.bat」重试"})
         elif path == "/api/watch":
             with _lock:
                 busy = bool(_runtime["running"])

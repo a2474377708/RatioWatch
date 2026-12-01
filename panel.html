@@ -91,6 +91,10 @@
 
   /* 变动时间线 */
   .watch{margin-top:16px}
+  #timeline{max-height:236px;overflow-y:auto;padding-right:4px}
+  #timeline::-webkit-scrollbar{width:6px}
+  #timeline::-webkit-scrollbar-thumb{background:#d6dbe4;border-radius:3px}
+  #timeline::-webkit-scrollbar-track{background:transparent}
   .timeline{margin-top:4px;max-height:320px;overflow:auto}
   .timeline .empty{color:var(--muted);font-size:13px;padding:14px 0 4px}
   .ev{display:flex;align-items:baseline;gap:10px;padding:9px 0;border-top:1px solid #f1f3f6;font-size:13px}
@@ -244,7 +248,7 @@
       <span class="unit">小时</span>
       <span class="wspacer"></span>
       <button class="small" data-watch>立即检查</button>
-      <button class="small" data-sched>保存并重排</button>
+      <button class="small" data-sched title="保存签到时间点，并同步更新 Windows 计划任务">保存时间</button>
     </div>
     <div class="schedhint">推荐：签到 <b>09:05</b> 与 <b>21:05</b>（避开整点高峰，成功率更高）；检测每 <b>1</b> 小时（再短容易触发站点风控）</div>
   </section>
