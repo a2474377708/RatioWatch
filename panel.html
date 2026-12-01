@@ -116,7 +116,7 @@
   .ev-main b{color:var(--ink);font-weight:600}
   .ev-main .dim{color:var(--muted)}
   .ev-time{flex:0 0 auto;color:var(--muted);font-size:11.5px;white-space:nowrap}
-  /* 历史变动：按批次折叠（每批一张小卡片，时间胶囊 + 圆点列表） */
+  /* 历史变动：只显示最近一个批次，圆点列表 */
   #history{margin-top:6px;border:none;background:none;border-radius:0}
   #history > summary{
     padding:8px 10px;border:1px dashed #d9dee8;border-radius:10px;
@@ -129,21 +129,10 @@
     background:no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b93a3' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M3 12a9 9 0 1 0 3-6.7L3 8'/%3E%3Cpath d='M3 3v5h5'/%3E%3C/svg%3E");
   }
   #history > summary .hint{font-size:11.5px}
-  #history[open] > summary .h-title:before{transform:rotate(0deg)}
-  #historyList{padding:10px 0 0;display:flex;flex-direction:column;gap:9px}
+  #historyList{padding:10px 0 0}
   #historyList .empty{color:var(--muted);font-size:12px;padding:6px 10px}
-  .hbatch{
-    display:flex;gap:11px;padding:10px 11px;background:#f8fafc;
-    border:1px solid #edf0f5;border-radius:11px;
-  }
-  .hbatch .hdate{
-    flex:0 0 62px;text-align:center;align-self:flex-start;
-    background:#fff;border:1px solid #e4e9f2;border-radius:8px;padding:5px 2px;
-  }
-  .hbatch .hdate b{display:block;font-size:14px;font-weight:700;color:var(--ink);line-height:1.15}
-  .hbatch .hdate span{display:block;font-size:10.5px;color:var(--muted);margin-top:2px}
-  .hbatch .hbody{flex:1;min-width:0}
-  .hbatch .hhead{font-size:11.5px;color:var(--muted);margin:0 0 5px}
+  .hbatch{padding:10px 12px;background:#f8fafc;border:1px solid #edf0f5;border-radius:11px}
+  .hbatch .hhead{font-size:11.5px;color:var(--muted);margin:0 0 6px}
   .hbatch .hhead .hcount{
     display:inline-block;background:#e9eef7;color:#5a6785;border-radius:999px;
     padding:1px 7px;font-size:10.5px;font-weight:600;margin-left:4px;
@@ -478,23 +467,20 @@ function renderWatch(d){
     groups.get(key).push(e);
   }
   const batches = [...groups.entries()].sort((a, b) => String(b[0]).localeCompare(String(a[0])));
-  if (!batches.length){
+  // 只显示最近一个历史批次，更早的不再列出
+  const show = batches.slice(0, 1);
+  if (!show.length){
     $('historyList').innerHTML = '<div class="empty">暂无更早的变动</div>';
     $('historyHint').textContent = '展开查看以往批次';
   } else {
-    $('historyList').innerHTML = batches.map(([key, evs]) => {
+    $('historyList').innerHTML = show.map(([key, evs]) => {
       const time = (evs[0] && evs[0].ts) || key;      // "2026-12-01 16:00:06"
-      const day = time.slice(8, 10);                    // 01
-      const rest = time.slice(5, 16);                   // 12-01 16:00
       return `<div class="hbatch">
-        <div class="hdate"><b>${day}</b><span>${rest.slice(0, 5)}<br>${rest.slice(6)}</span></div>
-        <div class="hbody">
-          <div class="hhead">${time.slice(0, 16)}<span class="hcount">${evs.length} 项</span></div>
-          ${evs.slice().reverse().map(e => evRow(e, true)).join('')}
-        </div>
+        <div class="hhead">${time.slice(0, 16)}<span class="hcount">${evs.length} 项</span></div>
+        ${evs.slice().reverse().map(e => evRow(e, true)).join('')}
       </div>`;
     }).join('');
-    $('historyHint').textContent = `${batches.length} 个批次`;
+    $('historyHint').textContent = `最近批次（${time.slice(5, 16)}）`;
   }
 }
 
