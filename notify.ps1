@@ -96,6 +96,7 @@ if ($items.Count -gt 0) {
         $tagText = [string]$it.tag
         $rowText = [string]$it.text
         $detail = [string]$it.detail
+        $siteName = [string]$it.site
 
         $style = $tagStyle[$tagText]
         if (-not $style) { $style = $tagStyle["其他"] }
@@ -129,16 +130,37 @@ if ($items.Count -gt 0) {
             $rowText, $fontRow, (New-Object System.Drawing.Size($rowW, 0)), "WordBreak").Height
         $titleW = [System.Windows.Forms.TextRenderer]::MeasureText($rowText, $fontRow).Width
 
+        $siteW = 0
+        if ($siteName -ne "") {
+            $siteW = [System.Windows.Forms.TextRenderer]::MeasureText($siteName, $fontTag).Width + 6
+        }
+        $titleW2 = $rowW - $siteW
+        if ($titleW2 -lt 120) { $titleW2 = $rowW; $siteW = 0 }
+
         $lblRow = New-Object System.Windows.Forms.Label
         $lblRow.Text = $rowText
         $lblRow.Font = $fontRow
         $lblRow.ForeColor = $ink
         $lblRow.BackColor = [System.Drawing.Color]::White
         $lblRow.AutoSize = $false
-        $lblRow.Size = New-Object System.Drawing.Size($rowW, $rowH)
+        $lblRow.Size = New-Object System.Drawing.Size($titleW2, $rowH)
         $lblRow.Location = New-Object System.Drawing.Point($rowX, $y)
         $form.Controls.Add($lblRow)
         $controls += $lblRow
+
+        if ($siteW -gt 0) {
+            $lblSite = New-Object System.Windows.Forms.Label
+            $lblSite.Text = $siteName
+            $lblSite.Font = $fontTag
+            $lblSite.ForeColor = [System.Drawing.Color]::FromArgb(150, 158, 172)
+            $lblSite.BackColor = [System.Drawing.Color]::White
+            $lblSite.AutoSize = $false
+            $lblSite.TextAlign = "TopRight"
+            $lblSite.Size = New-Object System.Drawing.Size($siteW, 18)
+            $lblSite.Location = New-Object System.Drawing.Point(($cardW - $padL - $siteW), ($y + 3))
+            $form.Controls.Add($lblSite)
+            $controls += $lblSite
+        }
 
         $rowTotal = $rowH
         if ($detail -ne "") {

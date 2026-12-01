@@ -1186,16 +1186,23 @@ def maybe_alert(events: list[dict]) -> None:
         return
 
     rows = []
-    for sec in sections:
-        for it in sec["items"][:3]:
-            if "　" in it:
-                name, detail = it.split("　", 1)
-            else:
-                name, detail = it, ""
-            rows.append({"tag": sec["label"], "text": name, "detail": detail})
-        if len(sec["items"]) > 3:
-            rows.append({"tag": sec["label"], "text": f"…另有 {len(sec['items']) - 3} 项",
-                         "detail": ""})
+    for label, kinds in buckets:
+        picked = [e for e in hits if e.get("type") in kinds]
+        for ev in picked[:3]:
+            it = _item(ev)
+            name, detail = it.split("　", 1) if "　" in it else (it, "")
+            rows.append({"tag": label, "text": name, "detail": detail,
+                         "site": ev.get("site", "")})
+        if len(picked) > 3:
+            rows.append({"tag": label, "text": f"…另有 {len(picked) - 3} 项",
+                         "detail": "", "site": ""})
+    used_types = {e.get("type") for e in hits}
+    rest = [e for e in hits if e.get("type") not in used_types]
+    for ev in rest[:3]:
+        it = _item(ev)
+        name, detail = it.split("　", 1) if "　" in it else (it, "")
+        rows.append({"tag": "其他", "text": name, "detail": detail,
+                     "site": ev.get("site", "")})
     if not rows:
         return
     title = f"检测到 {len(hits)} 项变动"
