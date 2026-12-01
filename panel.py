@@ -121,7 +121,7 @@ def _watch_minutes(raw) -> int:
         return 60
     if v <= 24:                       # 旧版小时制
         v *= 60
-    return v if 30 <= v <= 1440 else 60
+    return v if v > 0 else 60
 
 
 def _save_schedule(times, every) -> tuple[bool, str]:
@@ -141,8 +141,8 @@ def _save_schedule(times, every) -> tuple[bool, str]:
         n = int(round(float(str(every).strip())))
     except (TypeError, ValueError):
         return False, "检测间隔要填分钟数（例如 60 = 1 小时，30 = 半小时）"
-    if not 30 <= n <= 1440:
-        return False, "检测间隔只能 30~1440 分钟（最短半小时，最长一天）"
+    if n <= 0:
+        return False, "检测间隔要大于 0 分钟"
     cfg = _load_config()
     cfg["schedule"] = {"signin": sorted(set(cleaned)), "watch_every": n}
     tmp = CONFIG_PATH.with_suffix(".json.tmp")

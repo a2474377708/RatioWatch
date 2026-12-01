@@ -211,7 +211,7 @@ def main() -> int:
 
     ap.add_argument("--times", nargs="+",
                     default=sched.get("signin") or ["09:05", "21:05"])
-    # 兼容旧配置：旧版 watch_every 存小时（1~24），新版存分钟（30~1440）
+    # 兼容旧配置：旧版 watch_every 存小时（1~24），新版存分钟（自己填，推荐 60 以上）
     raw_every = sched.get("watch_every") or 60
     try:
         every_default = int(round(float(raw_every)))
@@ -221,7 +221,7 @@ def main() -> int:
         every_default = 60
     ap.add_argument("--every", type=int,
                     default=every_default,
-                    help="倍率检查间隔分钟数，默认 60（=1 小时），最短 30")
+                    help="倍率检查间隔分钟数，默认 60（=1 小时），推荐 60 以上避免风控")
     ap.add_argument("--run", action="store_true")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--delete", action="store_true")
@@ -249,9 +249,9 @@ def main() -> int:
         print("几秒后看 signin.log / changes.log，或直接开面板。")
         return 0
     mins = int(args.every)
-    if mins < 30:
-        print("检测间隔最短 30 分钟（更短容易触发站点风控），已按 30 分钟处理")
-        mins = 30
+    if mins <= 0:
+        print("检测间隔必须大于 0 分钟，已按 60 分钟处理")
+        mins = 60
     return install(args.times, mins)
 
 
