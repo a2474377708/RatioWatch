@@ -1,0 +1,50 @@
+{
+  "_说明": [
+    "把本文件复制为 config.json 再填账号；或者直接双击「一键开始.bat」，首次运行会引导你填。",
+    "username / password 也可以写成 env:环境变量名，避免密码明文落盘（例如 env:AGENTROUTER_PASS）。",
+    "auth 可选 password（默认：账密优先，失败回落 cookie）或 cookie（反过来）。",
+    "schedule.signin：每天签到的时间点，可写多个；schedule.watch_every：每几小时检测一次倍率。",
+    "notify.signin / notify.price：enabled 控制开关，strong=true 为强提醒（置顶抢前台），false 为弱提醒（安静显示、点一下才关）。",
+    "alert.types：哪些变动类型会触发提醒。"
+  ],
+  "sites": {
+    "anyrouter": {
+      "enabled": true,
+      "username": "",
+      "password": "",
+      "cookie": "",
+      "access_token": "",
+      "user_id": "",
+      "auth": "password"
+    },
+    "agentrouter": {
+      "enabled": true,
+      "username": "",
+      "password": "",
+      "cookie": "",
+      "access_token": "",
+      "user_id": "",
+      "auth": "password"
+    }
+  },
+  "schedule": {
+    "signin": ["09:05", "21:05"],
+    "watch_every": 1
+  },
+  "notify": {
+    "signin": { "enabled": true, "strong": false },
+    "price": { "enabled": true, "strong": true }
+  },
+  "alert": {
+    "enabled": true,
+    "types": [
+      "model_new",
+      "model_gone",
+      "model_ratio",
+      "group_ratio",
+      "group_new",
+      "group_gone",
+      "user_group"
+    ]
+  }
+}

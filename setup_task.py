@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+安装 / 卸载 Windows 计划任务。
+
+装两个任务：
+  1. DailySignIn_anyrouter_agentrouter  每天 09:05 与 21:05 各签到一次
+  2. RatioWatch_anyrouter_agentrouter   每 1 小时检查一次倍率 / 模型 / 分组变动（--every 可改）
+
+    python setup_task.py                 # 安装
+    python setup_task.py --times 09:05   # 只改签到时间点
+    python setup_task.py --every 2       # 倍率检查改成每 2 小时
+    python setup_task.py --run           # 两个任务都立刻触发一次
+    python setup_task.py --status        # 看状态
+    python setup_task.py --delete        # 全部卸载
+
+两个任务都用 pythonw.exe 执行，不弹窗口；脚本跑完自己退出。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timedelta
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+BASE_DIR = Path(__file__).resolve().parent
+APP = BASE_DIR / "app.py"          # 单文件入口，靠子命令区分签到/检测
+
+SIGN_TASK = "DailySignIn_anyrouter_agentrouter"
+WATCH_TASK = "RatioWatch_anyrouter_agentrouter"
+
+
+def find_pythonw() -> Path:
+    cands: list[Path] = []
+    cands += [p for p in Path.home().glob(
+        ".workbuddy/binaries/python/versions/*/pythonw.exe") if p.exists()]
+    cands += [p for p in Path.home().glob(
+        "AppData/Local/Programs/Python/Python3*/pythonw.exe") if p.exists()]
+    if cands:
+        return sorted(cands)[-1]
+    beside = Path(sys.executable).with_name("pythonw.exe")
+    return beside if beside.exists() else Path(sys.executable)
+
+
+def current_user() -> str:
+    domain = os.environ.get("USERDOMAIN") or ""
+    name = os.environ.get("USERNAME") or ""
+    return f"{domain}\\{name}" if domain and name else name
+
+
+def build_xml(script: Path, times: list[str], description: str,
+              every_hours: int | None = None, extra: str = "") -> str:
+    today = datetime.now().strftime("%Y-%m-%d")   # 今天就开始，否则要等到明天才触发
+    triggers = []
+    for t in times:
+        repetition = ""
+        if every_hours:
+            repetition = (f"\n      <Repetition><Interval>PT{every_hours}H</Interval>"
+                          f"<Duration>P1D</Duration><StopAtDurationEnd>false"
+                          f"</StopAtDurationEnd></Repetition>")
+        triggers.append(f"""
+    <CalendarTrigger>
+      <StartBoundary>{today}T{t}:00</StartBoundary>
+      <Enabled>true</Enabled>{repetition}
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>""")
+    pythonw = find_pythonw()
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>{escape(description)}</Description>
+  </RegistrationInfo>
+  <Triggers>{"".join(triggers)}
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{escape(current_user())}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>
+    <ExecutionTimeLimit>PT20M</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{escape(str(pythonw))}</Command>
+      <Arguments>-X utf8 "{escape(str(script))}" {escape(extra)}</Arguments>
+      <WorkingDirectory>{escape(str(BASE_DIR))}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
+
+
+def schtasks(*args: str) -> tuple[int, str]:
+    proc = subprocess.run(["schtasks", *args], capture_output=True)
+    return proc.returncode, ((proc.stdout or b"") + (proc.stderr or b"")).decode(
+        "cp936", "replace").strip()
+
+
+def create(task_name: str, script: Path, times: list[str], description: str,
+           every_hours: int | None = None, extra: str = "") -> int:
+    xml = build_xml(script, times, description, every_hours, extra)
+    tmp = Path(tempfile.gettempdir()) / f"{task_name}.xml"
+    tmp.write_text(xml, encoding="utf-16")          # schtasks 要求 Unicode
+    code, out = schtasks("/Create", "/TN", task_name, "/XML", str(tmp), "/F")
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+    if code != 0:
+        print(f"[失败] {task_name}")
+        print(out)
+        return code
+    span = f"每天 {' 与 '.join(times)}"
+    if every_hours:
+        span += f"（每 {every_hours} 小时重复）"
+    print(f"[OK] {task_name}\n     执行：{script.name}　时间：{span}")
+    return 0
+
+
+def install(times: list[str], every_hours: int) -> int:
+    print(f"解释器：{find_pythonw()}\n")
+    rc = create(SIGN_TASK, APP, times, "每天自动签到 anyrouter.top 与 agentrouter.org",
+                extra="signin")
+    rc |= create(WATCH_TASK, APP, ["08:00"],
+                 f"每 {every_hours} 小时检查倍率 / 模型 / 分组变动", every_hours=every_hours,
+                 extra="watch")
+    if rc == 0:
+        print("\n两个任务都已就绪。错过时间会在下次开机/登录后补跑；全程无窗口。")
+        print("验证：python setup_task.py --run   （立刻各跑一次）")
+    else:
+        print("\n有任务没建成。常见原因：系统策略禁用计划任务，或需要管理员权限。")
+    return rc
+
+
+def show_status() -> int:
+    for name in (SIGN_TASK, WATCH_TASK):
+        code, out = schtasks("/Query", "/TN", name, "/V", "/FO", "LIST")
+        print(f"--- {name}")
+        if code != 0:
+            print("   不存在")
+            continue
+        keep = ("Next Run Time", "下次运行时间", "Last Run Time", "上次运行时间",
+                "Last Result", "上次结果", "Status", "状态")
+        for line in out.splitlines():
+            if any(k in line for k in keep):
+                print("  ", line.strip())
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="安装/卸载每日签到与倍率监控任务")
+    sched = {}
+    try:
+        cfg_path = BASE_DIR / "config.json"
+        if cfg_path.exists():
+            sched = (json.loads(cfg_path.read_text(encoding="utf-8")).get("schedule") or {})
+    except (ValueError, OSError):
+        sched = {}
+
+    ap.add_argument("--times", nargs="+",
+                    default=sched.get("signin") or ["09:05", "21:05"])
+    ap.add_argument("--every", type=int,
+                    default=int(sched.get("watch_every") or 1),
+                    help="倍率检查间隔小时数，默认 1")
+    ap.add_argument("--run", action="store_true")
+    ap.add_argument("--status", action="store_true")
+    ap.add_argument("--delete", action="store_true")
+    args = ap.parse_args()
+
+    if args.status:
+        return show_status()
+    if args.delete:
+        rc = 0
+        for name in (SIGN_TASK, WATCH_TASK):
+            code, out = schtasks("/Delete", "/TN", name, "/F")
+            print(f"[{'OK' if code == 0 else '失败'}] 删除 {name}"
+                  + ("" if code == 0 else f"：{out}"))
+            rc |= code
+        return rc
+    if args.run:
+        for name in (SIGN_TASK, WATCH_TASK):
+            code, out = schtasks("/Run", "/TN", name)
+            print(f"[{'OK' if code == 0 else '失败'}] 触发 {name}"
+                  + ("" if code == 0 else f"：{out}"))
+        print("几秒后看 signin.log / changes.log，或直接开面板。")
+        return 0
+    return install(args.times, args.every)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

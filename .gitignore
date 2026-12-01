@@ -1,0 +1,13 @@
+# 你的账号与运行数据，绝对不要提交
+config.json
+state.json
+watch_state.json
+changes.json
+*.log
+notify*.json
+alert*.json
+*.png
+.browser/
+__pycache__/
+*.pyc
+.venv/

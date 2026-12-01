@@ -1,0 +1,273 @@
+﻿param(
+    [string]$Title = "签到完成",
+    [string]$Body = "",
+    [int]$Seconds = 0,
+    [string]$Shot = "",
+    [string]$Report = "",
+    [string]$Json = "",
+    [switch]$TopMost,
+    [switch]$Force,
+    [string]$Accent = "#0F8A4D"
+)
+
+$items = @()
+if ($Json -ne "" -and (Test-Path $Json)) {
+    $cfg = Get-Content -Raw -Path $Json -Encoding UTF8 | ConvertFrom-Json
+    if ($cfg.title)   { $Title  = $cfg.title }
+    if ($cfg.body)    { $Body   = $cfg.body }
+    if ($cfg.seconds) { $Seconds = [int]$cfg.seconds }
+    if ($cfg.shot)    { $Shot   = $cfg.shot }
+    if ($cfg.accent)  { $Accent = $cfg.accent }
+    if ($cfg.topmost) { $TopMost = [switch]$true }
+    if ($cfg.force)   { $Force   = [switch]$true }
+    if ($cfg.items)   { $items  = @($cfg.items) }
+}
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class QWin {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+}
+"@
+
+[void][QWin]::SetProcessDPIAware()
+
+[System.Drawing.Color]$accentColor = [System.Drawing.ColorTranslator]::FromHtml($Accent)
+$ink  = [System.Drawing.Color]::FromArgb(28, 32, 40)
+$dim  = [System.Drawing.Color]::FromArgb(138, 146, 160)
+$hair = [System.Drawing.Color]::FromArgb(238, 241, 245)
+
+$fontTitle = New-Object System.Drawing.Font("Microsoft YaHei UI", 12, [System.Drawing.FontStyle]::Bold)
+$fontRow   = New-Object System.Drawing.Font("Microsoft YaHei UI", 10, [System.Drawing.FontStyle]::Bold)
+$fontDetail= New-Object System.Drawing.Font("Microsoft YaHei UI", 10, [System.Drawing.FontStyle]::Bold)
+$fontTag   = New-Object System.Drawing.Font("Microsoft YaHei UI", 8.5)
+
+$tagStyle = @{
+    "价格变动"       = @("#FDF3E3", "#AA6400")
+    "新增模型"       = @("#E8F5EC", "#0F8A4D")
+    "模型下线"       = @("#FDECEC", "#C0392B")
+    "用户组倍率变动" = @("#EAF1FE", "#2F6FEB")
+    "其他"           = @("#EFF2F6", "#5A6478")
+}
+
+$cardW = 520
+$padL = 20
+$innerW = $cardW - $padL * 2
+
+$prev = [QWin]::GetForegroundWindow()
+
+$form = New-Object System.Windows.Forms.Form
+$form.Text = "通知"
+$form.FormBorderStyle = "None"
+$form.StartPosition = "Manual"
+$form.BackColor = [System.Drawing.Color]::White
+$form.TopMost = [bool]$TopMost
+$form.ShowInTaskbar = $false
+
+$titleH = [System.Windows.Forms.TextRenderer]::MeasureText(
+    $Title, $fontTitle, (New-Object System.Drawing.Size($innerW, 0)), "WordBreak").Height
+
+$y = 16
+$controls = @()
+
+# 顶部标题
+$lblTitle = New-Object System.Windows.Forms.Label
+$lblTitle.Text = $Title
+$lblTitle.Font = $fontTitle
+$lblTitle.ForeColor = $accentColor
+$lblTitle.BackColor = [System.Drawing.Color]::White
+$lblTitle.AutoSize = $false
+$lblTitle.Size = New-Object System.Drawing.Size($innerW, $titleH)
+$lblTitle.Location = New-Object System.Drawing.Point($padL, $y)
+$form.Controls.Add($lblTitle)
+$controls += $lblTitle
+$y += $titleH + 10
+
+if ($items.Count -gt 0) {
+    # 行式：彩色标签 + 加粗标题 + 灰色详情（跟面板一致）
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        $it = $items[$i]
+        $tagText = [string]$it.tag
+        $rowText = [string]$it.text
+        $detail = [string]$it.detail
+
+        $style = $tagStyle[$tagText]
+        if (-not $style) { $style = $tagStyle["其他"] }
+        [System.Drawing.Color]$chipBg = [System.Drawing.ColorTranslator]::FromHtml($style[0])
+        [System.Drawing.Color]$chipFg = [System.Drawing.ColorTranslator]::FromHtml($style[1])
+
+        $tagW = [System.Windows.Forms.TextRenderer]::MeasureText($tagText, $fontTag).Width + 18
+
+        $chip = New-Object System.Windows.Forms.Label
+        $chip.Text = $tagText
+        $chip.Font = $fontTag
+        $chip.BackColor = $chipBg
+        $chip.ForeColor = $chipFg
+        $chip.AutoSize = $false
+        $chip.TextAlign = "MiddleCenter"
+        $chip.Size = New-Object System.Drawing.Size($tagW, 24)
+        $chip.Location = New-Object System.Drawing.Point($padL, ($y + 4))
+        $chipRound = New-Object System.Drawing.Drawing2D.GraphicsPath
+        $chipRound.AddArc(0, 0, 8, 8, 180, 90)
+        $chipRound.AddArc($tagW - 8, 0, 8, 8, 270, 90)
+        $chipRound.AddArc($tagW - 8, 16, 8, 8, 0, 90)
+        $chipRound.AddArc(0, 16, 8, 8, 90, 90)
+        $chipRound.CloseFigure()
+        $chip.Region = New-Object System.Drawing.Region($chipRound)
+        $form.Controls.Add($chip)
+        $controls += $chip
+
+        $rowX = $padL + $tagW + 12
+        $rowW = $cardW - $rowX - $padL
+        $rowH = [System.Windows.Forms.TextRenderer]::MeasureText(
+            $rowText, $fontRow, (New-Object System.Drawing.Size($rowW, 0)), "WordBreak").Height
+        $titleW = [System.Windows.Forms.TextRenderer]::MeasureText($rowText, $fontRow).Width
+
+        $lblRow = New-Object System.Windows.Forms.Label
+        $lblRow.Text = $rowText
+        $lblRow.Font = $fontRow
+        $lblRow.ForeColor = $ink
+        $lblRow.BackColor = [System.Drawing.Color]::White
+        $lblRow.AutoSize = $false
+        $lblRow.Size = New-Object System.Drawing.Size($rowW, $rowH)
+        $lblRow.Location = New-Object System.Drawing.Point($rowX, $y)
+        $form.Controls.Add($lblRow)
+        $controls += $lblRow
+
+        $rowTotal = $rowH
+        if ($detail -ne "") {
+            $detH = [System.Windows.Forms.TextRenderer]::MeasureText(
+                $detail, $fontDetail, (New-Object System.Drawing.Size($rowW, 0)), "WordBreak").Height
+            $detW = [System.Windows.Forms.TextRenderer]::MeasureText($detail, $fontDetail).Width
+
+            $lblDet = New-Object System.Windows.Forms.Label
+            $lblDet.Text = $detail
+            $lblDet.Font = $fontDetail
+            $lblDet.ForeColor = [System.Drawing.Color]::FromArgb(43, 52, 68)
+            $lblDet.BackColor = [System.Drawing.Color]::White
+            $lblDet.AutoSize = $false
+
+            # 统一：价格单独一行（加粗加深），不随文字长短变来变去
+            $lblDet.Size = New-Object System.Drawing.Size($rowW, $detH)
+            $lblDet.Location = New-Object System.Drawing.Point(($rowX + 2), ($y + $rowH + 3))
+            $rowTotal = $rowH + 3 + $detH
+
+            $form.Controls.Add($lblDet)
+            $controls += $lblDet
+        }
+
+        $y += [Math]::Max($rowTotal, 26) + 12
+
+        if ($i -lt $items.Count - 1) {
+            $line = New-Object System.Windows.Forms.Panel
+            $line.Location = New-Object System.Drawing.Point($padL, ($y - 7))
+            $line.Size = New-Object System.Drawing.Size($innerW, 1)
+            $line.BackColor = $hair
+            $form.Controls.Add($line)
+        }
+    }
+} else {
+    $lines = @($Body -split "\|\|" | Where-Object { $_ -ne "" })
+    if ($lines.Count -gt 0) {
+        $bodyText = ($lines -join [Environment]::NewLine)
+        $bodyH = [System.Windows.Forms.TextRenderer]::MeasureText(
+            $bodyText, $fontDetail, (New-Object System.Drawing.Size($innerW, 0)), "WordBreak").Height
+        $lblBody = New-Object System.Windows.Forms.Label
+        $lblBody.Text = $bodyText
+        $lblBody.Font = New-Object System.Drawing.Font("Microsoft YaHei UI", 10)
+        $lblBody.ForeColor = $ink
+        $lblBody.BackColor = [System.Drawing.Color]::White
+        $lblBody.AutoSize = $false
+        $lblBody.Size = New-Object System.Drawing.Size($innerW, ($bodyH + 4))
+        $lblBody.Location = New-Object System.Drawing.Point($padL, $y)
+        $form.Controls.Add($lblBody)
+        $controls += $lblBody
+        $y += $bodyH + 4
+    }
+}
+
+$cardH = $y + 14
+$form.ClientSize = New-Object System.Drawing.Size($cardW, $cardH)
+
+$r = 12
+$geo = New-Object System.Drawing.Drawing2D.GraphicsPath
+$geo.AddArc(0, 0, $r * 2, $r * 2, 180, 90)
+$geo.AddArc($cardW - $r * 2, 0, $r * 2, $r * 2, 270, 90)
+$geo.AddArc($cardW - $r * 2, $cardH - $r * 2, $r * 2, $r * 2, 0, 90)
+$geo.AddArc(0, $cardH - $r * 2, $r * 2, $r * 2, 90, 90)
+$geo.CloseFigure()
+$form.Region = New-Object System.Drawing.Region($geo)
+
+$strip = New-Object System.Windows.Forms.Panel
+$strip.Location = New-Object System.Drawing.Point(0, 0)
+$strip.Size = New-Object System.Drawing.Size(6, $cardH)
+$strip.BackColor = $accentColor
+$form.Controls.Add($strip)
+
+$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$form.Location = New-Object System.Drawing.Point(($wa.Right - $cardW - 16), ($wa.Bottom - $cardH - 16))
+
+foreach ($c in $controls) { $c.Add_Click({ $form.Close() }) }
+$strip.Add_Click({ $form.Close() })
+$form.Add_Click({ $form.Close() })
+
+$form.Add_Shown({
+    if ($Force) {
+        [void][QWin]::BringWindowToTop($form.Handle)
+        [void][QWin]::SetForegroundWindow($form.Handle)
+    } elseif ($prev -ne [IntPtr]::Zero) {
+        Start-Sleep -Milliseconds 120
+        [void][QWin]::SetForegroundWindow($prev)
+    }
+})
+
+$keep = New-Object System.Windows.Forms.Timer
+$keep.Interval = 2000
+$keep.Add_Tick({ try { if ($TopMost) { $form.TopMost = $true } } catch { } })
+if ($TopMost) { $keep.Start() }
+
+if ($Shot -ne "") {
+    $shotTimer = New-Object System.Windows.Forms.Timer
+    $shotTimer.Interval = 700
+    $shotTimer.Add_Tick({
+        try {
+            $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $bmp.Save($Shot, [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Dispose()
+        } catch { }
+        $shotTimer.Stop()
+    })
+    $shotTimer.Start()
+}
+
+if ($Report -ne "") {
+    $repT = New-Object System.Windows.Forms.Timer
+    $repT.Interval = 800
+    $repT.Add_Tick({
+        $info = [ordered]@{
+            handle = [int]$form.Handle; visible = [bool]$form.Visible
+            topmost = [bool]$form.TopMost; items = $items.Count
+            w = $form.Width; h = $form.Height; x = $form.Bounds.X; y = $form.Bounds.Y
+        }
+        $info | ConvertTo-Json | Set-Content -Path $Report -Encoding UTF8
+        $repT.Stop()
+    })
+    $repT.Start()
+}
+
+if ($Seconds -gt 0) {
+    $auto = New-Object System.Windows.Forms.Timer
+    $auto.Interval = $Seconds * 1000
+    $auto.Add_Tick({ $form.Close() })
+    $auto.Start()
+}
+
+$form.ShowDialog() | Out-Null
+$form.Dispose()
