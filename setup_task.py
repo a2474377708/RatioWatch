@@ -53,14 +53,27 @@ def current_user() -> str:
     return f"{domain}\\{name}" if domain and name else name
 
 
+def interval_span(every_hours: float) -> str:
+    """把小时数转成 ISO8601 间隔：0.5→PT30M，1→PT1H，1.5→PT1H30M。"""
+    minutes = int(round(float(every_hours) * 60))
+    if minutes <= 0:
+        return "PT1H"
+    hours, mins = divmod(minutes, 60)
+    if hours and mins:
+        return f"PT{hours}H{mins}M"
+    if hours:
+        return f"PT{hours}H"
+    return f"PT{mins}M"
+
+
 def build_xml(script: Path, times: list[str], description: str,
-              every_hours: int | None = None, extra: str = "") -> str:
+              every_hours: float | None = None, extra: str = "") -> str:
     today = datetime.now().strftime("%Y-%m-%d")   # 今天就开始，否则要等到明天才触发
     triggers = []
     for t in times:
         repetition = ""
         if every_hours:
-            repetition = (f"\n      <Repetition><Interval>PT{every_hours}H</Interval>"
+            repetition = (f"\n      <Repetition><Interval>{interval_span(every_hours)}</Interval>"
                           f"<Duration>P1D</Duration><StopAtDurationEnd>false"
                           f"</StopAtDurationEnd></Repetition>")
         triggers.append(f"""
@@ -115,7 +128,7 @@ def schtasks(*args: str) -> tuple[int, str]:
 
 
 def create(task_name: str, script: Path, times: list[str], description: str,
-           every_hours: int | None = None, extra: str = "") -> int:
+           every_hours: float | None = None, extra: str = "") -> int:
     xml = build_xml(script, times, description, every_hours, extra)
     tmp = Path(tempfile.gettempdir()) / f"{task_name}.xml"
     tmp.write_text(xml, encoding="utf-16")          # schtasks 要求 Unicode
@@ -130,17 +143,19 @@ def create(task_name: str, script: Path, times: list[str], description: str,
         return code
     span = f"每天 {' 与 '.join(times)}"
     if every_hours:
-        span += f"（每 {every_hours} 小时重复）"
+        h = float(every_hours)
+        label = f"{h:g}"                      # 0.5 小时显示 0.5，1 小时显示 1
+        span += f"（每 {label} 小时重复）"
     print(f"[OK] {task_name}\n     执行：{script.name}　时间：{span}")
     return 0
 
 
-def install(times: list[str], every_hours: int) -> int:
+def install(times: list[str], every_hours: float) -> int:
     print(f"解释器：{find_pythonw()}\n")
     rc = create(SIGN_TASK, APP, times, "每天自动签到 anyrouter.top 与 agentrouter.org",
                 extra="signin")
     rc |= create(WATCH_TASK, APP, ["08:00"],
-                 f"每 {every_hours} 小时检查倍率 / 模型 / 分组变动", every_hours=every_hours,
+                 f"每 {every_hours:g} 小时检查倍率 / 模型 / 分组变动", every_hours=every_hours,
                  extra="watch")
     if rc == 0:
         print("\n两个任务都已就绪。错过时间会在下次开机/登录后补跑；全程无窗口。")
@@ -177,9 +192,9 @@ def main() -> int:
 
     ap.add_argument("--times", nargs="+",
                     default=sched.get("signin") or ["09:05", "21:05"])
-    ap.add_argument("--every", type=int,
-                    default=int(sched.get("watch_every") or 1),
-                    help="倍率检查间隔小时数，默认 1")
+    ap.add_argument("--every", type=float,
+                    default=float(sched.get("watch_every") or 1),
+                    help="倍率检查间隔小时数，可填小数如 0.5（=30 分钟），默认 1")
     ap.add_argument("--run", action="store_true")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--delete", action="store_true")

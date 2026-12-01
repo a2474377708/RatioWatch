@@ -127,17 +127,21 @@ def _save_schedule(times, every) -> tuple[bool, str]:
     if not cleaned:
         return False, "至少填一个签到时间"
     try:
-        n = int(str(every).strip())
+        n = float(str(every).strip())
     except (TypeError, ValueError):
-        return False, "检测间隔要填整数小时"
-    if not 1 <= n <= 24:
-        return False, "检测间隔只能 1~24 小时"
+        return False, "检测间隔要填数字（可填 0.5 表示半小时）"
+    n = round(n, 2)
+    if not 0.5 <= n <= 24:
+        return False, "检测间隔只能 0.5~24 小时（最短半小时）"
+    if abs(n - round(n)) < 1e-9:
+        n = int(round(n))                      # 整数存成 int，配置更干净
     cfg = _load_config()
     cfg["schedule"] = {"signin": sorted(set(cleaned)), "watch_every": n}
     tmp = CONFIG_PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, CONFIG_PATH)
-    return True, f"已保存：签到 {' / '.join(sorted(set(cleaned)))}，每 {n} 小时检测"
+    label = f"{n:g}"
+    return True, f"已保存：签到 {' / '.join(sorted(set(cleaned)))}，每 {label} 小时检测"
 
 
 def _save_site_config(site: str, fields: dict) -> tuple[bool, str]:
@@ -253,6 +257,7 @@ class Handler(BaseHTTPRequestHandler):
                 "browser_profile": (BASE_DIR / ".browser" / "anyrouter").exists(),
                 "schedule": (_load_config().get("schedule") or {}),
                 "notify": (_load_config().get("notify") or {}),
+                "enabled": _load_config().get("enabled", True),
                 "server_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             })
         elif path == "/api/log":
@@ -290,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
                     "group_detail": detail,
                     "error": snap.get("error", ""),
                 }
-            self._json({"events": (changes.get("events") or [])[-40:],
+            self._json({"events": (changes.get("events") or [])[-200:],
                         "batch": changes.get("batch", ""),
                         "updated": changes.get("updated", ""),
                         "last_run": wstate.get("last_run", ""),
@@ -339,6 +344,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "message": msg}, 400)
                 return
             self._json({"ok": True, "message": msg})
+        elif path == "/api/master":
+            enabled = payload.get("enabled")
+            if not isinstance(enabled, bool):
+                self._json({"ok": False, "message": "总开关参数不对"}, 400)
+                return
+            cfg = _load_config()
+            cfg["enabled"] = enabled
+            tmp = CONFIG_PATH.with_suffix(".json.tmp")
+            try:
+                tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp, CONFIG_PATH)
+            except OSError as exc:                 # noqa: BLE001
+                self._json({"ok": False, "message": f"写入失败：{exc}"}, 500)
+                return
+            self._json({"ok": True,
+                        "message": "总功能已启用" if enabled else "总功能已停用（签到与检测都不再自动运行）"})
         elif path == "/api/schedule":
             times = payload.get("times") or []
             every = payload.get("every")

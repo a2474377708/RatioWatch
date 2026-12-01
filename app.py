@@ -1188,17 +1188,14 @@ def maybe_alert(events: list[dict]) -> None:
     rows = []
     for label, kinds in buckets:
         picked = [e for e in hits if e.get("type") in kinds]
-        for ev in picked[:3]:
+        for ev in picked:
             it = _item(ev)
             name, detail = it.split("　", 1) if "　" in it else (it, "")
             rows.append({"tag": label, "text": name, "detail": detail,
                          "site": ev.get("site", "")})
-        if len(picked) > 3:
-            rows.append({"tag": label, "text": f"…另有 {len(picked) - 3} 项",
-                         "detail": "", "site": ""})
     used_types = {e.get("type") for e in hits}
     rest = [e for e in hits if e.get("type") not in used_types]
-    for ev in rest[:3]:
+    for ev in rest:
         it = _item(ev)
         name, detail = it.split("　", 1) if "　" in it else (it, "")
         rows.append({"tag": "其他", "text": name, "detail": detail,
@@ -1251,6 +1248,12 @@ def main_signin(argv=None) -> int:
                 _log(f"[{k}] 浏览器登录态：{mark}")
         _log(f"探活结果：{sum(ok)}/{len(ok)} 个站点可用")
         return 0 if all(ok) else 1
+
+    # 总开关：关掉后定时任务与手动签到都不再真正跑
+    # （探活 / 查状态 / 登录配置不受影响，否则关掉后连账号都改不了）
+    if load_config().get("enabled", True) is False and not args.login:
+        _log("总开关已关闭（config.enabled=false），本次签到跳过")
+        return 0
 
     prev_quota = dict((load_json(STATE_PATH, {"sites": {}}).get("sites") or {}))   # 跑之前先记住旧余额
     results = {}
@@ -1333,6 +1336,11 @@ def main_watch(argv=None) -> int:
     ap.add_argument("--status", action="store_true", help="只看当前基线")
     ap.add_argument("--timeout", type=int, default=45)
     args = ap.parse_args(argv)
+
+    # 总开关：关掉后不再拉取检测（只看状态 --status 不受影响）
+    if load_config().get("enabled", True) is False and not args.status:
+        _log("总开关已关闭（config.enabled=false），本次检测跳过")
+        return 0
 
     state = load_json(WATCH_STATE_PATH, {"sites": {}})
     changes = load_json(CHANGES_PATH, {"events": []})

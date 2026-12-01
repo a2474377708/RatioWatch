@@ -31,6 +31,15 @@
   button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
   button.primary:hover:not(:disabled){background:#2a63d4;border-color:#2a63d4}
   button.small{padding:7px 12px;font-size:13px}
+  .master{display:inline-flex;align-items:center;gap:7px;cursor:pointer;font-size:12.5px;
+          color:var(--ink-2);padding:5px 10px;border:1px solid var(--line);border-radius:9px;background:#fff}
+  .master input{position:absolute;opacity:0;width:0;height:0}
+  .master .track{width:30px;height:17px;border-radius:999px;background:#c7ccd6;position:relative;transition:.18s}
+  .master .knob{position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;
+                background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:.18s}
+  .master input:checked + .track{background:var(--ok)}
+  .master input:checked + .track .knob{left:15px}
+  .master.off .mlabel{color:var(--bad)}
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
   @media (max-width:760px){.grid{grid-template-columns:1fr}}
   .card{
@@ -107,6 +116,13 @@
   .ev-main b{color:var(--ink);font-weight:600}
   .ev-main .dim{color:var(--muted)}
   .ev-time{flex:0 0 auto;color:var(--muted);font-size:11.5px;white-space:nowrap}
+  /* 历史变动：按批次折叠 */
+  .watch details{margin-top:10px}
+  .hbatch{border-top:1px solid #eef0f4;padding:6px 0 2px}
+  .hbatch:first-child{border-top:none}
+  .hbatch .hhead{font-size:12px;color:var(--ink-2);font-weight:600;margin-bottom:2px}
+  .hbatch .hhead .hcount{color:var(--muted);font-weight:400}
+  .hbatch .ev{font-size:12px;padding:5px 0}
 
   /* 一行式变动条 + 定时设置 */
   .watch,.sched{padding:12px 16px}
@@ -159,6 +175,11 @@
       <div class="sub" id="sub">正在读取状态…</div>
     </div>
     <div class="actions">
+      <label class="master" id="masterWrap" title="关闭后签到与检测都不再自动运行（手动登录配置仍可用）">
+        <input type="checkbox" id="master" checked>
+        <span class="track"><span class="knob"></span></span>
+        <span class="mlabel" id="masterLabel">已启用</span>
+      </label>
       <button id="runAll" class="primary">全部签到</button>
       <button id="refresh">刷新</button>
     </div>
@@ -236,6 +257,10 @@
 
   <section class="card watch">
     <div id="timeline"><div class="empty">还没有检测到变动（第一次运行只建立基线）</div></div>
+    <details id="history">
+      <summary><span>历史变动</span><span class="hint" id="historyHint">展开查看以往批次</span></summary>
+      <div id="historyList"></div>
+    </details>
   </section>
 
   <section class="card sched">
@@ -244,13 +269,13 @@
       <label>签到</label>
       <input id="sched-signin" size="18" placeholder="09:05, 21:05" autocomplete="off">
       <label>检测每</label>
-      <input id="sched-every" size="3" placeholder="1" autocomplete="off">
-      <span class="unit">小时</span>
+      <input id="sched-every" size="4" placeholder="1" autocomplete="off">
+      <span class="unit">小时（可填 0.5 = 半小时）</span>
       <span class="wspacer"></span>
       <button class="small" data-watch>立即检查</button>
-      <button class="small" data-sched title="保存签到时间点，并同步更新 Windows 计划任务">保存时间</button>
+      <button class="small" data-sched title="保存签到时间点，并同步更新 Windows 计划任务">保存</button>
     </div>
-    <div class="schedhint">推荐：签到 <b>09:05</b> 与 <b>21:05</b>（避开整点高峰，成功率更高）；检测每 <b>1</b> 小时（再短容易触发站点风控）</div>
+    <div class="schedhint">推荐：签到 <b>09:05</b> 与 <b>21:05</b>（避开整点高峰，成功率更高）；检测每 <b>1</b> 小时，也可填 <b>0.5</b> 半小时（更频繁容易触发站点风控）</div>
   </section>
 
   <section class="card sched">
@@ -361,6 +386,13 @@ async function refresh(){
     const r = await fetch('/api/state', {cache:'no-store'});
     state = await r.json();
     updateUI();
+    const masterOn = state.enabled !== false;
+    if ($('master') && document.activeElement !== $('master')){
+      $('master').checked = masterOn;
+      $('masterWrap').classList.toggle('off', !masterOn);
+      $('masterLabel').textContent = masterOn ? '已启用' : '已停用';
+    }
+
     const nf = (state.notify || {});
     const pick = (v) => (v && v.enabled === false) ? 'off' : ((v && v.strong) ? 'strong' : 'weak');
     if ($('nf-signin') && !$('nf-signin').dataset.touched) $('nf-signin').value = pick(nf.signin);
@@ -389,20 +421,47 @@ async function refresh(){
 }
 
 function renderWatch(d){
-  // 只显示「最近一次检测到变动」的那一批，最新一条在最上面；下一次变动才覆盖
+  // 最新批次直接全部展示；更早的批次放进「历史变动」二级菜单
   const all = d.events || [];
   const batch = d.batch || '';
-  const evs = (batch ? all.filter(e => e.batch === batch) : all).slice().reverse();
+  const latest = (batch ? all.filter(e => e.batch === batch) : all).slice().reverse();
+  const earlier = batch ? all.filter(e => e.batch !== batch) : [];
 
-  if (!evs.length){
+  if (!latest.length){
     $('timeline').innerHTML = '<div class="empty">还没有检测到变动（第一次运行只建立基线）</div>';
-    return;
+  } else {
+    $('timeline').innerHTML = latest.map(e => evRow(e)).join('');
   }
-  $('timeline').innerHTML = evs.map(e => `<div class="ev">
+
+  // 历史：按 batch 分组，每组标出该批次的变动时间
+  const groups = new Map();
+  for (const e of earlier){
+    const key = e.batch || e.ts || '未知批次';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(e);
+  }
+  const batches = [...groups.entries()].sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+  if (!batches.length){
+    $('historyList').innerHTML = '<div class="empty">暂无更早的变动</div>';
+    $('historyHint').textContent = '展开查看以往批次';
+  } else {
+    $('historyList').innerHTML = batches.map(([key, evs]) => {
+      const time = (evs[0] && evs[0].ts) || key;
+      return `<div class="hbatch">
+        <div class="hhead">${time.slice(0, 16)} <span class="hcount">· ${evs.length} 项</span></div>
+        ${evs.slice().reverse().map(e => evRow(e)).join('')}
+      </div>`;
+    }).join('');
+    $('historyHint').textContent = `${batches.length} 个批次`;
+  }
+}
+
+function evRow(e){
+  return `<div class="ev">
       <span class="tag ${e.level || ''}">${TAG[e.type] || e.type}</span>
       <span class="ev-main"><b>${e.title}</b>${e.detail ? ` <span class="dim">· ${e.detail}</span>` : ''}</span>
       <span class="ev-time">${e.site}　${(e.ts || '').slice(5, 16)}</span>
-    </div>`).join('');
+    </div>`;
 }
 
 async function post(url, body){
@@ -415,6 +474,13 @@ $('runAll').onclick = async () => {
   toast(r.message || '已开始'); $('output').open = true; refresh();
 };
 $('refresh').onclick = () => { refresh(); toast('已刷新'); };
+$('master').onchange = async () => {
+  const on = $('master').checked;
+  $('masterWrap').classList.toggle('off', !on);
+  $('masterLabel').textContent = on ? '已启用' : '已停用';
+  const r = await post('/api/master', {enabled: on});
+  toast(r.message || '已保存'); refresh();
+};
 
 document.addEventListener('click', async ev => {
   const t = ev.target;
