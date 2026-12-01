@@ -17,6 +17,7 @@ if ($Json -ne "" -and (Test-Path $Json)) {
     if ($cfg.body)    { $Body   = $cfg.body }
     if ($cfg.seconds) { $Seconds = [int]$cfg.seconds }
     if ($cfg.shot)    { $Shot   = $cfg.shot }
+    if ($cfg.report)  { $Report = $cfg.report }
     if ($cfg.accent)  { $Accent = $cfg.accent }
     if ($cfg.topmost) { $TopMost = [switch]$true }
     if ($cfg.force)   { $Force   = [switch]$true }
@@ -33,6 +34,12 @@ public class QWin {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
+        int X, int Y, int cx, int cy, uint uFlags);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
 }
 "@
 
@@ -240,13 +247,31 @@ $strip.Add_Click({ $form.Close() })
 $form.Add_Click({ $form.Close() })
 
 $form.Add_Shown({
+    $fg = [QWin]::GetForegroundWindow()
+    $fullscreen = $false
+    if ($fg -ne [IntPtr]::Zero) {
+        $rc = New-Object QWin+RECT
+        if ([QWin]::GetWindowRect($fg, [ref]$rc)) {
+            $area = ($rc.Right - $rc.Left) * ($rc.Bottom - $rc.Top)
+            $screenArea = $wa.Width * $wa.Height
+            if ($screenArea -gt 0 -and ($area / $screenArea) -gt 0.96) { $fullscreen = $true }
+        }
+    }
+    $script:fullscreenFg = $fullscreen
+
     if ($Force) {
+        $form.TopMost = $true
         [void][QWin]::BringWindowToTop($form.Handle)
         [void][QWin]::SetForegroundWindow($form.Handle)
-    } elseif ($prev -ne [IntPtr]::Zero) {
-        Start-Sleep -Milliseconds 120
-        [void][QWin]::SetForegroundWindow($prev)
+    } elseif (-not $fullscreen) {
+        # 前台不是全屏应用：置顶显示，但不抢焦点（否则还是会被最大化窗口盖住）
+        $form.TopMost = $true
+        if ($prev -ne [IntPtr]::Zero) {
+            Start-Sleep -Milliseconds 100
+            [void][QWin]::SetForegroundWindow($prev)
+        }
     }
+    # 前台是全屏（游戏/全屏视频）：保持不置顶，等切出来再看
 })
 
 $keep = New-Object System.Windows.Forms.Timer
@@ -276,6 +301,7 @@ if ($Report -ne "") {
         $info = [ordered]@{
             handle = [int]$form.Handle; visible = [bool]$form.Visible
             topmost = [bool]$form.TopMost; items = $items.Count
+            fullscreenFg = [bool]$script:fullscreenFg
             w = $form.Width; h = $form.Height; x = $form.Bounds.X; y = $form.Bounds.Y
         }
         $info | ConvertTo-Json | Set-Content -Path $Report -Encoding UTF8

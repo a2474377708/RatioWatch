@@ -71,21 +71,20 @@ def notify(title: str, body: str = "", seconds: int = 0, shot: str = "",
         payload["seconds"] = seconds
     if shot:
         payload["shot"] = shot
+    if os.environ.get("RW_REPORT"):
+        payload["report"] = os.environ["RW_REPORT"]
     payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
-    # 用 VBS 以「窗口样式 0（隐藏）」拉起 PowerShell：
-    # 之前走 .cmd + start，会额外闪出一个黑控制台窗口（管理员身份时标题显示「管理员:」）。
-    vbs = tmpdir / f"quiet-notify-{stamp}.vbs"
-    inner = (f'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden '
-             f'-File "{SCRIPT}" -Json "{payload_path}"')
-    vbs.write_text(
-        'Set sh = CreateObject("WScript.Shell")' + chr(13) + chr(10)
-        + 'sh.Run "' + ps + ' ' + inner.replace('"', '""') + '", 0, False'
-        + chr(13) + chr(10),
-        encoding="ascii")
+    # 经 explorer 起一个 .cmd，让进程挂在资源管理器下面（父进程退出也不会被回收）；
+    # 黑控制台由 notify.ps1 开头自己隐藏，窗体正常显示。
+    launcher = tmpdir / f"quiet-notify-{stamp}.cmd"
+    launcher.write_text("@echo off" + chr(10) + "start " + chr(34) + chr(34) + " "
+                        + f'"{ps}" -NoProfile -ExecutionPolicy Bypass '
+                        + f'-File "{SCRIPT}" -Json "{payload_path}"' + chr(10),
+                        encoding="ascii")
 
     try:
-        subprocess.Popen(["explorer.exe", str(vbs)], close_fds=True)
+        subprocess.Popen(["explorer.exe", str(launcher)], close_fds=True)
         _log(f"[card] {title} | {body}")
         return "card"
     except Exception as exc:            # noqa: BLE001
@@ -95,7 +94,7 @@ def notify(title: str, body: str = "", seconds: int = 0, shot: str = "",
     for flags in (NO_WINDOW | BREAKAWAY, NO_WINDOW):
         try:
             subprocess.Popen([ps, "-NoProfile", "-ExecutionPolicy", "Bypass",
-                              "-WindowStyle", "Hidden",
+                              
                               "-File", str(SCRIPT), "-Json", str(payload_path)],
                              cwd=str(BASE_DIR), close_fds=True, creationflags=flags)
             _log(f"[card-direct flags={flags}] {title} | {body}")
