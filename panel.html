@@ -302,6 +302,12 @@ function setPill(key, cls, text, run){
   el.innerHTML = '<span class="dot"></span>' + text;
 }
 
+// 用户手动选过之后，自动刷新不许再覆盖（否则没保存就被改回去）
+for (const id of ['nf-signin', 'nf-price']) {
+  const el = $(id);
+  if (el) el.addEventListener('change', () => { el.dataset.touched = '1'; });
+}
+
 function updateUI(){
   if (!state) return;
   const rt = state.runtime || {};
@@ -417,6 +423,7 @@ document.addEventListener('click', async ev => {
 
   if ('notif' in t.dataset){
     const r = await post('/api/notify', {signin: $('nf-signin').value, price: $('nf-price').value});
+    for (const id of ['nf-signin', 'nf-price']) delete $(id).dataset.touched;   // 存完交还给服务端状态
     toast(r.message || '已保存'); refresh(); return;
   }
 
