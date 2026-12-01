@@ -58,6 +58,7 @@ public class QWin {
 # 浏览器 / 播放器明确排除（它们「随时可以暂停」，属于可以正常弹的场景）。
 # 游戏中：照弹，但排在游戏窗口后面，不置顶、不抢焦点。
 # ---------------------------------------------------------------
+$script:weakDemote = 0
 $inGame = $false
 $gameWhy = "none"
 $quns = 5
@@ -97,6 +98,9 @@ if (-not $inGame -and $fgw -ne [IntPtr]::Zero) {
         if (Test-Path $cfgPath) {
             $c = Get-Content -Raw -Path $cfgPath -Encoding UTF8 | ConvertFrom-Json
             if ($c.notify -and $c.notify.game_processes) { $userGames = @($c.notify.game_processes) }
+            if ($c.notify -and $null -ne $c.notify.weak_demote_seconds) {
+                $script:weakDemote = [int]$c.notify.weak_demote_seconds
+            }
         }
     } catch { }
     $hitUser = $false
@@ -334,6 +338,25 @@ $form.Add_Shown({
         if ($prev -ne [IntPtr]::Zero) {
             Start-Sleep -Milliseconds 80
             [void][QWin]::SetForegroundWindow($prev)
+        }
+        # weak_demote_seconds > 0 时：N 秒后自己退到当前窗口后面（不消失，仍可点）
+        if ($script:weakDemote -gt 0) {
+            $dm = New-Object System.Windows.Forms.Timer
+            $dm.Interval = $script:weakDemote * 1000
+            $dm.Add_Tick({
+                $dm.Stop()
+                try {
+                    $form.TopMost = $false
+                    $fg3 = [QWin]::GetForegroundWindow()
+                    if ($fg3 -ne [IntPtr]::Zero) {
+                        [void][QWin]::SetWindowPos($form.Handle, $fg3, 0, 0, 0, 0,
+                            0x0001 -bor 0x0002 -bor 0x0010)
+                    }
+                    Add-Content -Path (Join-Path $PSScriptRoot "notify.log") `
+                        -Value ("{0} [demoted] {1}s" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $script:weakDemote) -Encoding UTF8
+                } catch { }
+            })
+            $dm.Start()
         }
     }
 })

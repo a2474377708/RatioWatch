@@ -6,7 +6,8 @@
     "schedule.signin：每天签到的时间点，可写多个；schedule.watch_every：每几小时检测一次倍率。",
     "notify.signin / notify.price：enabled 控制开关，strong=true 为强提醒（置顶抢前台），false 为弱提醒（安静显示、点一下才关）。",
     "alert.types：哪些变动类型会触发提醒。",
-    "notify.game_processes：额外认定为「游戏」的进程名（窗口化无边框的游戏自动判定不一定准，把你游戏的可执行文件名填进来，比如 [\"cs2\", \"valheim\"]）。"
+    "notify.game_processes：额外认定为「游戏」的进程名（窗口化无边框的游戏自动判定不一定准，把你游戏的可执行文件名填进来，比如 [\"cs2\", \"valheim\"]）。",
+    "notify.weak_demote_seconds：弱提醒弹出来多少秒后自动退到当前窗口后面（0 = 一直置顶到点掉）。"
   ],
   "sites": {
     "anyrouter": {
@@ -44,7 +45,8 @@
       "enabled": true,
       "strong": true
     },
-    "game_processes": []
+    "game_processes": [],
+    "weak_demote_seconds": 5
   },
   "alert": {
     "enabled": true,
