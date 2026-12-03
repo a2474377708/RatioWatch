@@ -123,22 +123,71 @@ def build_xml(script: Path, times: list[str], description: str,
 """
 
 
+def _powershell(script: str, timeout: int = 120) -> tuple[int, str]:
+    """跑一段 PowerShell，返回 (退出码, 输出)，不弹窗口。
+
+    计划任务统一走 PowerShell 的 ScheduledTasks 模块。只用 schtasks.exe 的话，
+    某些机器上它被安全策略禁用，面板点了「保存」会静默失败 —— 配置改了、
+    任务还是老的，等于没改。
+    """
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive",
+             "-ExecutionPolicy", "Bypass", "-Command", script],
+            capture_output=True, timeout=timeout, creationflags=flags)
+    except (OSError, subprocess.SubprocessError) as exc:      # noqa: BLE001
+        return 1, f"调不起 PowerShell：{type(exc).__name__}: {exc}"
+    out = ((proc.stdout or b"") + (proc.stderr or b"")).decode("cp936", "replace").strip()
+    return proc.returncode, out
+
+
 def schtasks(*args: str) -> tuple[int, str]:
-    proc = subprocess.run(["schtasks", *args], capture_output=True)
+    """老路径，仅当 PowerShell 不可用时兜底。"""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    try:
+        proc = subprocess.run(["schtasks", *args], capture_output=True, creationflags=flags)
+    except (OSError, subprocess.SubprocessError) as exc:      # noqa: BLE001
+        return 1, f"调不起 schtasks：{type(exc).__name__}: {exc}"
     return proc.returncode, ((proc.stdout or b"") + (proc.stderr or b"")).decode(
         "cp936", "replace").strip()
+
+
+def task_exists(name: str) -> bool:
+    code, _ = _powershell(
+        f"if (Get-ScheduledTask -TaskName '{name}' -ErrorAction SilentlyContinue) "
+        "{ exit 0 } else { exit 3 }", timeout=60)
+    return code == 0
+
+
+def register_task(task_name: str, xml: str) -> tuple[int, str]:
+    """注册/覆盖任务：PowerShell 优先，schtasks 兜底。"""
+    tmp = Path(tempfile.gettempdir()) / f"{task_name}.xml"
+    tmp.write_text(xml, encoding="utf-16")
+    try:
+        script = ("$ErrorActionPreference = 'Stop'; "
+                  f"$taskXml = Get-Content -Raw -Encoding Unicode '{tmp}'; "
+                  f"Register-ScheduledTask -TaskName '{task_name}' -Xml $taskXml -Force "
+                  "| Out-Null")
+        code, out = _powershell(script)
+        if code == 0:
+            return 0, out
+        ps_err = out or f"退出码 {code}"
+        code2, out2 = schtasks("/Create", "/TN", task_name, "/XML", str(tmp), "/F")
+        if code2 == 0:
+            return 0, out2
+        return 1, f"PowerShell: {ps_err}\nschtasks: {out2 or f'退出码 {code2}'}"
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
 
 
 def create(task_name: str, script: Path, times: list[str], description: str,
            every_minutes: int | None = None, extra: str = "") -> int:
     xml = build_xml(script, times, description, every_minutes, extra)
-    tmp = Path(tempfile.gettempdir()) / f"{task_name}.xml"
-    tmp.write_text(xml, encoding="utf-16")          # schtasks 要求 Unicode
-    code, out = schtasks("/Create", "/TN", task_name, "/XML", str(tmp), "/F")
-    try:
-        tmp.unlink()
-    except OSError:
-        pass
+    code, out = register_task(task_name, xml)
     if code != 0:
         print(f"[失败] {task_name}")
         print(out)
@@ -167,33 +216,44 @@ def install(times: list[str], every_minutes: int) -> int:
 
 def show_status() -> int:
     for name in (SIGN_TASK, WATCH_TASK):
-        code, out = schtasks("/Query", "/TN", name, "/V", "/FO", "LIST")
         print(f"--- {name}")
-        if code != 0:
+        if not task_exists(name):
             print("   不存在")
             continue
-        keep = ("Next Run Time", "下次运行时间", "Last Run Time", "上次运行时间",
-                "Last Result", "上次结果", "Status", "状态")
-        for line in out.splitlines():
-            if any(k in line for k in keep):
-                print("  ", line.strip())
+        script = (
+            f"$t = Get-ScheduledTask -TaskName '{name}'; "
+            f"$i = Get-ScheduledTaskInfo -TaskName '{name}'; "
+            "Write-Output ('   状态: ' + $t.State); "
+            "Write-Output ('   触发器: ' + @($t.Triggers).Count + ' 个'); "
+            "foreach ($tr in $t.Triggers) { "
+            "Write-Output ('     从 ' + $tr.StartBoundary + "
+            "' 每 ' + $tr.Repetition.Interval) }; "
+            "Write-Output ('   上次运行: ' + $i.LastRunTime); "
+            "Write-Output ('   上次结果: ' + $i.LastTaskResult); "
+            "Write-Output ('   下次运行: ' + $i.NextRunTime)"
+        )
+        code, out = _powershell(script)
+        print(out if code == 0 else f"   查询失败：{out}")
     return 0
 
 
 def toggle_tasks(enable: bool) -> int:
     """总开关联动：禁用/启用两个计划任务（保留任务本身，只是不触发）。"""
-    verb = "ENABLE" if enable else "DISABLE"
     label = "启用" if enable else "禁用"
+    verb = "Enable-ScheduledTask" if enable else "Disable-ScheduledTask"
     rc = 0
     for name in (SIGN_TASK, WATCH_TASK):
-        code, out = schtasks("/Change", "/TN", name, "/" + verb)
+        if not task_exists(name):
+            if enable:
+                print(f"[失败] {name} 不存在，无法启用（先运行一次安装）")
+                rc = 1
+            else:
+                print(f"[OK] {name} 本来就不存在，无需禁用")
+            continue
+        code, out = _powershell(f"{verb} -TaskName '{name}' | Out-Null")
         if code == 0:
             print(f"[OK] 已{label} {name}")
         else:
-            # 禁用时任务不存在也算达到目的（本来就没装）；启用时不存在要报错
-            if not enable and ("找不到" in out or "不存在" in out):
-                print(f"[OK] {name} 本来就不存在，无需禁用")
-                continue
             print(f"[失败] {label} {name}：{out or f'退出码 {code}'}")
             rc |= code
     return rc
@@ -236,14 +296,21 @@ def main() -> int:
     if args.delete:
         rc = 0
         for name in (SIGN_TASK, WATCH_TASK):
-            code, out = schtasks("/Delete", "/TN", name, "/F")
+            if not task_exists(name):
+                print(f"[跳过] {name} 本来就不存在")
+                continue
+            code, out = _powershell(
+                f"Unregister-ScheduledTask -TaskName '{name}' -Confirm:$false")
             print(f"[{'OK' if code == 0 else '失败'}] 删除 {name}"
                   + ("" if code == 0 else f"：{out}"))
             rc |= code
         return rc
     if args.run:
         for name in (SIGN_TASK, WATCH_TASK):
-            code, out = schtasks("/Run", "/TN", name)
+            if not task_exists(name):
+                print(f"[跳过] {name} 不存在")
+                continue
+            code, out = _powershell(f"Start-ScheduledTask -TaskName '{name}'")
             print(f"[{'OK' if code == 0 else '失败'}] 触发 {name}"
                   + ("" if code == 0 else f"：{out}"))
         print("几秒后看 signin.log / changes.log，或直接开面板。")
