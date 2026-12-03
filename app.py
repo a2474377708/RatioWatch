@@ -375,6 +375,7 @@ def record_state(key: str, result: dict) -> None:
         result["message"] = ("今日已签到；本次复查遇到网络异常："
                             + str(prev.get("message") or ""))
         result["checked_at"] = prev.get("checked_at")
+        result["quota_before"] = None       # 旧快照不做前后对比，避免算出假增量
     state.setdefault("sites", {})[key] = result
     state["updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
@@ -391,7 +392,8 @@ def fmt_usd(quota, unit: int = 500000) -> str:
         return "—"
 
 
-def _result(ok: bool, message: str, profile=None, mode: str = "") -> dict:
+def _result(ok: bool, message: str, profile=None, mode: str = "",
+            quota_before=None) -> dict:
     profile = profile or {}
     return {
         "ok": ok,
@@ -403,6 +405,7 @@ def _result(ok: bool, message: str, profile=None, mode: str = "") -> dict:
         "group": profile.get("group", ""),
         "quota": profile.get("quota"),
         "used_quota": profile.get("used_quota"),
+        "quota_before": quota_before,      # 本次签到前查到的余额（拿不到就是 None，不做假对比）
     }
 
 
@@ -509,21 +512,25 @@ def run_site(key: str, spec: dict, cfg: dict, timeout: int, verbose: bool,
             return _result(False, msg)
 
     # 走到这里手上一定有某种登录态，先确认它真的有效
-    if not site.me():
+    # 顺手记下签到前的余额：这才是"本次签到"的起点，用 state.json 里的旧快照会算进隔夜消耗
+    pre_me = site.me() or {}
+    if not pre_me:
         if refresh_access_token(site, key):
             _log(f"{label} 登录态过期，已用 refresh cookie 续期")
+            pre_me = site.me() or {}
         elif has_pwd:
             _log(f"{label} 登录态无效，改用账密重新登录")
             ok, msg = _do_login()
             if not ok:
                 return _result(False, f"登录态无效，账密登录也失败：{msg}")
+            pre_me = site.me() or {}
         else:
             return _result(False, "登录态无效且无其他凭证，需要在面板里重新登录一次")
 
     checked_in = login_info.get("checked_in")
 
     if status_only:
-        me = site.me()
+        me = pre_me or site.me()
         _log(f"{label} 仅查询余额")
         return _result(True, "仅查询", me, "http")
 
@@ -545,7 +552,7 @@ def run_site(key: str, spec: dict, cfg: dict, timeout: int, verbose: bool,
         _log(f"{label} 余额 {fmt_usd(me.get('quota'), site.quota_unit)}"
              f" · 已用 {fmt_usd(me.get('used_quota'), site.quota_unit)}"
              f" · 分组 {me.get('group', '?')}")
-    return _result(ok, msg, me, "http")
+    return _result(ok, msg, me, "http", quota_before=pre_me.get("quota"))
 
 
 # ------------------------------------------------------------ 浏览器模式
@@ -799,11 +806,20 @@ def run_browser(key: str, spec: dict, timeout: int, login_only: bool = False,
         msg = result.get("message") or "(无返回文案)"
         ok = _reply_ok(result) or ("已签到" in msg) or ("已经签到" in msg)
         _log(f"{label} 签到{'成功' if ok else '失败'}：{msg}")
+        # user 是页面加载时（签到前）抓到的，签到后重新查一次，余额才是签到后的
+        before_quota = user.get("quota")
+        try:
+            after = page.evaluate(JS_SELF, captured.get("token") or "")
+            after_user = _json_or_empty(after).get("data") or {}
+            if after_user:
+                user = after_user
+        except Exception:               # noqa: BLE001
+            pass
         _log(f"{label} 余额 {fmt_usd(user.get('quota'))}"
              f" · 已用 {fmt_usd(user.get('used_quota'))}"
              f" · 分组 {user.get('group', '?')}")
         ctx.close()
-        return _result(ok, msg, user, "browser")
+        return _result(ok, msg, user, "browser", quota_before=before_quota)
 
 
 # ------------------------------------------------------------------- 主流程
@@ -1255,7 +1271,6 @@ def main_signin(argv=None) -> int:
         _log("总开关已关闭（config.enabled=false），本次签到跳过")
         return 0
 
-    prev_quota = dict((load_json(STATE_PATH, {"sites": {}}).get("sites") or {}))   # 跑之前先记住旧余额
     results = {}
     for key in targets:
         spec = SITE_SPECS[key]
@@ -1299,15 +1314,15 @@ def main_signin(argv=None) -> int:
             res = _result(False, f"异常：{type(exc).__name__}: {exc}")
         if not args.login:
             record_state(key, res)
-        results[key] = res["ok"]
+        results[key] = res
 
     if not args.login:
-        bad = [k for k, ok in results.items() if not ok]
+        bad = [k for k, r in results.items() if not r.get("ok")]
         _log(f"汇总：成功 {len(results) - len(bad)} / 共 {len(results)}"
              + (f"；失败 {', '.join(bad)}" if bad else ""))
         alive, strong = notify_pref("signin")
         if alive and not getattr(args, "no_notify", False):
-            title, body = signin_summary(results, prev_quota)
+            title, body = signin_summary(results)
             _log(f"[notify] {title}｜{body}")
             notify_system(title, body, strong=strong)
         return 0 if not bad else 1
@@ -1508,22 +1523,33 @@ def notify_system(title: str, body: str = "", strong: bool = False,
         return "failed"
 
 
-def signin_summary(results: dict, prev: dict | None = None) -> tuple[str, str]:
-    """每站一行：签到前余额 - 签到后余额（多行用 || 分隔，交给通知卡片换行）。"""
-    st = load_json(STATE_PATH, {"sites": {}}).get("sites") or {}
-    prev = prev or {}
-    ok_n = sum(1 for v in results.values() if v)
+def signin_summary(results: dict) -> tuple[str, str]:
+    """每站一行：本次签到后的余额；能拿到"签到前"实时值就带上真实增量。
+
+    不用 state.json 里的旧快照做对比 —— 那是上次运行时的余额，中间的正常消耗会被
+    误算成"这次签到让钱变少了"。
+    """
+    ok_n = sum(1 for r in results.values() if r.get("ok"))
     lines = []
-    for key, ok in results.items():
-        rec = st.get(key) or {}
-        after = int(rec.get("quota") or 0)
-        before = int((prev.get(key) or {}).get("quota") or 0)
+    for key, r in results.items():
         name = key.ljust(12)
-        if not ok and not after:
+        after = r.get("quota")
+        if not r.get("ok") and not after:
             lines.append(f"{name}签到失败")
             continue
-        left = f"${before / 500000:.2f}" if before else "—"
-        lines.append(f"{name}{left} - ${after / 500000:.2f}")
+        if after is None:
+            lines.append(f"{name}—")
+            continue
+        cur = int(after) / 500000
+        before = r.get("quota_before")
+        if before:
+            delta = cur - int(before) / 500000
+            if abs(delta) < 0.005:
+                lines.append(f"{name}${cur:,.2f}")
+            else:
+                lines.append(f"{name}${cur:,.2f}（{delta:+,.2f}）")
+        else:
+            lines.append(f"{name}${cur:,.2f}")
     title = (f"签到完成 {ok_n}/{len(results)}" if ok_n == len(results)
              else f"签到 {ok_n}/{len(results)}，有站点失败")
     return title, "||".join(lines)
