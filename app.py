@@ -1271,6 +1271,8 @@ def main_signin(argv=None) -> int:
         _log("总开关已关闭（config.enabled=false），本次签到跳过")
         return 0
 
+    # 跑之前先把上一次的余额记下来：卡片上要显示「上次 → 这次」
+    prev_quota = dict((load_json(STATE_PATH, {"sites": {}}).get("sites") or {}))
     results = {}
     for key in targets:
         spec = SITE_SPECS[key]
@@ -1322,7 +1324,7 @@ def main_signin(argv=None) -> int:
              + (f"；失败 {', '.join(bad)}" if bad else ""))
         alive, strong = notify_pref("signin")
         if alive and not getattr(args, "no_notify", False):
-            title, body = signin_summary(results)
+            title, body = signin_summary(results, prev_quota)
             _log(f"[notify] {title}｜{body}")
             notify_system(title, body, strong=strong)
         return 0 if not bad else 1
@@ -1523,12 +1525,12 @@ def notify_system(title: str, body: str = "", strong: bool = False,
         return "failed"
 
 
-def signin_summary(results: dict) -> tuple[str, str]:
-    """每站一行：本次签到后的余额；能拿到"签到前"实时值就带上真实增量。
+def signin_summary(results: dict, prev: dict | None = None) -> tuple[str, str]:
+    """每站一行：上次记录余额 → 本次余额（多行用 || 分隔，交给通知卡片换行）。
 
-    不用 state.json 里的旧快照做对比 —— 那是上次运行时的余额，中间的正常消耗会被
-    误算成"这次签到让钱变少了"。
+    余额没变就只显示一个数，不写成 "$329.09 → $329.09" 这种没信息量的形式。
     """
+    prev = prev or {}
     ok_n = sum(1 for r in results.values() if r.get("ok"))
     lines = []
     for key, r in results.items():
@@ -1541,13 +1543,9 @@ def signin_summary(results: dict) -> tuple[str, str]:
             lines.append(f"{name}—")
             continue
         cur = int(after) / 500000
-        before = r.get("quota_before")
-        if before:
-            delta = cur - int(before) / 500000
-            if abs(delta) < 0.005:
-                lines.append(f"{name}${cur:,.2f}")
-            else:
-                lines.append(f"{name}${cur:,.2f}（{delta:+,.2f}）")
+        before = (prev.get(key) or {}).get("quota")
+        if before and int(before) != int(after):
+            lines.append(f"{name}${int(before) / 500000:,.2f} → ${cur:,.2f}")
         else:
             lines.append(f"{name}${cur:,.2f}")
     title = (f"签到完成 {ok_n}/{len(results)}" if ok_n == len(results)
