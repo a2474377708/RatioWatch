@@ -254,6 +254,26 @@ class Site:
             return False, msg
         return False, last_msg or "签到接口不可用"
 
+    def checkin_status(self) -> dict | None:
+        """读服务端签到状态；站点不支持这个接口时返回 None。
+
+        只有 anyrouter 这类带 /api/user/checkin 的站才有。它比「Already checked
+        in today」这种文案可靠 —— 站点改了措辞也不会判错。
+        """
+        try:
+            reply = self.call("/api/user/checkin")
+        except Exception:                              # noqa: BLE001
+            return None
+        data = ((reply.json() or {}).get("data") or {})
+        stats = data.get("stats") or {}
+        if "checked_in_today" not in stats:
+            return None
+        return {
+            "today": bool(stats.get("checked_in_today")),
+            "count": stats.get("checkin_count"),
+            "award": data.get("min_quota") or data.get("max_quota"),
+        }
+
     def me(self) -> dict:
         data = (self.call("/api/user/self").json() or {}).get("data") or {}
         if data.get("id"):
@@ -583,9 +603,30 @@ def run_site(key: str, spec: dict, cfg: dict, timeout: int, verbose: bool,
         return _result(True, "仅查询", me, "http")
 
     if spec["kind"] == "sign_in":
-        ok, raw = site.sign_in()
-        _log(f"{label} 签到{'成功' if ok else '失败'}：{raw}")
-        msg = "签到成功" if ok else raw
+        # 先看服务端状态：已经签过就别再发一次签到请求
+        pre = site.checkin_status()
+        if pre is not None and pre.get("today"):
+            ok = True
+            msg = "今日已签到"
+            _log(f"{label} 接口显示今日已签到（累计 {pre.get('count')} 次），跳过签到请求")
+        else:
+            ok, raw = site.sign_in()
+            _log(f"{label} 签到{'成功' if ok else '失败'}：{raw}")
+            msg = "签到成功" if ok else raw
+            # 再用状态接口复核：以 checked_in_today 为准，不赌文案
+            post = site.checkin_status()
+            if post is not None:
+                if post.get("today"):
+                    ok = True
+                    if msg != "签到成功":
+                        msg = "今日已签到"
+                    award = post.get("award")
+                    _log(f"{label} 状态确认：今日已签，累计 {post.get('count')} 次"
+                         + (f"，单次奖励 {fmt_usd(award, site.quota_unit)}" if award else ""))
+                elif ok:
+                    ok = False
+                    msg = "签到接口返回成功，但服务端状态仍是未签到"
+                    _log(f"{label} 状态校验不通过，按失败处理")
     else:
         if checked_in is None:
             msg = "本站签到由登录动作触发，只给 cookie 无法触发，请补账号密码"
