@@ -963,7 +963,7 @@ MAX_EVENTS = 300
 
 # 默认触发强提醒的变动类型（可在 config.json 的 alert.types 里改）
 DEFAULT_ALERT_TYPES = {"model_new", "model_gone", "model_ratio", "group_ratio",
-                       "group_new", "group_gone", "user_group"}
+                       "group_new", "group_gone", "user_group", "quota"}
 
 RATIO_FIELDS = (("ratio", "输入价"), ("completion", "补全价"), ("price", "按次价"))
 
@@ -1251,6 +1251,7 @@ def maybe_alert(events: list[dict]) -> None:
         ("模型下线", {"model_gone"}),
         ("价格变动", {"model_ratio", "model_groups"}),
         ("用户组倍率变动", {"group_ratio", "group_new", "group_gone", "user_group"}),
+        ("额度调整", {"quota"}),
     )
 
     def _item(e: dict) -> str:
@@ -1450,9 +1451,56 @@ def main_signin(argv=None) -> int:
 # ============================================================================
 #  检测主流程
 # ============================================================================
+def fetch_balance_events(key: str, spec: dict, state: dict,
+                         timeout: int) -> list[dict]:
+    """余额突增兜底：站点不给看管理日志时，用余额变化反推「有人加钱了」。
+
+    只报告扣掉签到之后的净增量 —— 每天固定 +$25 的签到不算加钱，
+    所以先把上次检测至今的签到记录捞出来抵扣。
+    阈值 0.5 美元，挡掉汇率/取整的零头。
+    """
+    store = state.setdefault("balance", {})
+    prev = store.get(key) or {}
+    signed = 0.0
+    try:
+        site = Site(key, spec, timeout)
+        site.status()
+        ok, _err = ensure_session(site, key, site_config(key))
+        if not ok:
+            return []
+        me = site.me()
+        if not me or me.get("quota") is None:
+            return []
+        cur = int(me.get("quota") or 0)
+        prev_ts = int(prev.get("ts") or 0)
+        if prev_ts:
+            reply = site.call("/api/log/self?p=1&page_size=10&type=4")
+            for x in (((reply.json() or {}).get("data") or {}).get("items") or []):
+                if int(x.get("created_at") or 0) <= prev_ts:
+                    continue
+                content = str(x.get("content") or "")
+                low = content.lower()
+                if "签到" not in content and "check-in" not in low and "checkin" not in low:
+                    continue
+                m = re.search(r"[￥$＄]\s*([\d,]+(?:\.\d+)?)", content)
+                if m:
+                    signed += float(m.group(1).replace(",", ""))
+        store[key] = {"quota": cur, "ts": int(time.time())}
+    except Exception:                                  # noqa: BLE001
+        return []
+
+    if not prev.get("quota"):
+        return []                                      # 第一次只记基线
+    net = (cur - int(prev["quota"])) / 500000 - signed
+    if net <= 0.5:
+        return []
+    return [_event(key, "quota", "账户额度增加", f"+${net:,.2f}", "good")]
+
+
 def _admin_log_to_event(item: dict, key: str) -> dict:
-    """把一条管理日志转成通知事件：标题取原文，金额单独算一个 +/−$x.xx。"""
+    """把一条管理日志转成通知事件：标题精简，金额单独算一个 +/−$x.xx。"""
     content = str(item.get("content") or "").strip()
+    low = content.lower()
     quota = int(item.get("quota") or 0)
     amount = None
     m = re.search(r"[￥$＄]\s*([\d,]+(?:\.\d+)?)", content)
@@ -1464,12 +1512,13 @@ def _admin_log_to_event(item: dict, key: str) -> dict:
     if amount is not None:
         sign = "+" if quota >= 0 else "−"
         detail = f"{sign}${amount:,.2f}"
-    return {
-        "tag": "额度调整",
-        "text": content or "管理员调整了额度",
-        "detail": detail,
-        "site": key,
-    }
+    if "增加" in content or "add" in low:
+        title = "管理员增加额度"
+    elif "减少" in content or "扣除" in content or "deduct" in low:
+        title = "管理员减少额度"
+    else:
+        title = (content[:24] or "管理员调整了额度")
+    return _event(key, "quota", title, detail, "good")
 
 
 def fetch_admin_log_events(key: str, spec: dict, state: dict,
@@ -1585,9 +1634,12 @@ def main_watch(argv=None) -> int:
         snap["error"] = ""
         sites[key] = snap
 
-        # 管理类日志：管理员加/减额度这种，单独看一眼
-        for ev in fetch_admin_log_events(key, spec, state, args.timeout):
-            _log(f"[{key}] {ev['tag']}　{ev['text']}　{ev['detail']}")
+        # 额度变动：能看管理日志就看日志，看不到就用余额反推
+        admin_events = fetch_admin_log_events(key, spec, state, args.timeout)
+        if not admin_events:
+            admin_events = fetch_balance_events(key, spec, state, args.timeout)
+        for ev in admin_events:
+            _log(f"[{key}] {ev['title']}　{ev['detail']}")
             new_events.append(ev)
 
     state["last_run"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
