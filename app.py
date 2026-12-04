@@ -1526,14 +1526,18 @@ def notify_system(title: str, body: str = "", strong: bool = False,
 
 
 def signin_summary(results: dict, prev: dict | None = None) -> tuple[str, str]:
-    """每站一行：上次记录余额 → 本次余额（多行用 || 分隔，交给通知卡片换行）。
+    """每站一行：签到前余额 → 签到后余额（多行用 || 分隔，交给通知卡片换行）。
 
-    余额没变就只显示一个数，不写成 "$329.09 → $329.09" 这种没信息量的形式。
+    左边优先用本次签到前实时查到的值（quota_before）—— 那是签到前一两秒的真实余额，
+    差值才是签到到账了多少。只有拿不到实时值时才退回 state 里的旧快照，否则隔夜的
+    正常消耗会被显示成「签到让钱变少」。
     """
     prev = prev or {}
     ok_n = sum(1 for r in results.values() if r.get("ok"))
+    order = {k: i for i, k in enumerate(SITE_SPECS)}
     lines = []
-    for key, r in results.items():
+    for key in sorted(results, key=lambda k: order.get(k, 99)):
+        r = results[key]
         name = key.ljust(12)
         after = r.get("quota")
         if not r.get("ok") and not after:
@@ -1543,8 +1547,10 @@ def signin_summary(results: dict, prev: dict | None = None) -> tuple[str, str]:
             lines.append(f"{name}—")
             continue
         cur = int(after) / 500000
-        before = (prev.get(key) or {}).get("quota")
-        if before and int(before) != int(after):
+        before = r.get("quota_before")
+        if before is None:              # 老记录没有实时值，才退回旧快照
+            before = (prev.get(key) or {}).get("quota")
+        if before is not None and int(before) != int(after):
             lines.append(f"{name}${int(before) / 500000:,.2f} → ${cur:,.2f}")
         else:
             lines.append(f"{name}${cur:,.2f}")
