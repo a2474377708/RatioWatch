@@ -159,7 +159,7 @@ $tagStyle = @{
 }
 
 $cardW = 500
-$padL = 20
+$padL = 22
 $innerW = $cardW - $padL * 2
 
 $prev = [QWin]::GetForegroundWindow()
@@ -183,7 +183,7 @@ $form.Add_HandleCreated({
 $titleH = [System.Windows.Forms.TextRenderer]::MeasureText(
     $Title, $fontTitle, (New-Object System.Drawing.Size($innerW, 0)), "WordBreak").Height
 
-$y = 18
+$y = 20
 $controls = @()
 
 # 标题前的状态圆点（替代原来那根粗色条，更轻）
@@ -390,7 +390,7 @@ if ($items.Count -gt 0) {
     }
 }
 
-$cardH = $y + 16
+$cardH = $y + 22
 $form.ClientSize = New-Object System.Drawing.Size($cardW, $cardH)
 
 $r = 16
@@ -401,6 +401,25 @@ $geo.AddArc($cardW - $r * 2, $cardH - $r * 2, $r * 2, $r * 2, 0, 90)
 $geo.AddArc(0, $cardH - $r * 2, $r * 2, $r * 2, 90, 90)
 $geo.CloseFigure()
 $form.Region = New-Object System.Drawing.Region($geo)
+
+# 沿圆角描一道淡边：内容有了外壳，不再像字直接印在白块上
+$edgeW = $cardW
+$edgeH = $cardH
+$form.Add_Paint({
+    param($sender, $ev)
+    $g = $ev.Graphics
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(225, 231, 240), 1)
+    $rr = 15.5
+    $pp = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $pp.AddArc(0.5, 0.5, $rr * 2, $rr * 2, 180, 90)
+    $pp.AddArc(($edgeW - $rr * 2 - 0.5), 0.5, $rr * 2, $rr * 2, 270, 90)
+    $pp.AddArc(($edgeW - $rr * 2 - 0.5), ($edgeH - $rr * 2 - 0.5), $rr * 2, $rr * 2, 0, 90)
+    $pp.AddArc(0.5, ($edgeH - $rr * 2 - 0.5), $rr * 2, $rr * 2, 90, 90)
+    $pp.CloseFigure()
+    $g.DrawPath($pen, $pp)
+    $pen.Dispose(); $pp.Dispose()
+}.GetNewClosure())
 
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $form.Location = New-Object System.Drawing.Point(($wa.Right - $cardW - 16), ($wa.Bottom - $cardH - 16))
@@ -461,9 +480,17 @@ if ($Shot -ne "") {
     $shotTimer.Interval = 700
     $shotTimer.Add_Tick({
         try {
-            $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
-            $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
-            $bmp.Save($Shot, [System.Drawing.Imaging.ImageFormat]::Png)
+            $ftW = $form.Width; $ftH = $form.Height
+            $bmp = New-Object System.Drawing.Bitmap($ftW, $ftH)
+            $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $ftW, $ftH)))
+            # 放大 2 倍再存，预览图不至于糊成一团
+            $big = New-Object System.Drawing.Bitmap(($ftW * 2), ($ftH * 2))
+            $bg = [System.Drawing.Graphics]::FromImage($big)
+            $bg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $bg.DrawImage($bmp, 0, 0, $big.Width, $big.Height)
+            $bg.Dispose()
+            $big.Save($Shot, [System.Drawing.Imaging.ImageFormat]::Png)
+            $big.Dispose()
             $bmp.Dispose()
         } catch { }
         $shotTimer.Stop()
