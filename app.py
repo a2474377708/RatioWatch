@@ -1450,6 +1450,67 @@ def main_signin(argv=None) -> int:
 # ============================================================================
 #  检测主流程
 # ============================================================================
+def _admin_log_to_event(item: dict, key: str) -> dict:
+    """把一条管理日志转成通知事件：标题取原文，金额单独算一个 +/−$x.xx。"""
+    content = str(item.get("content") or "").strip()
+    quota = int(item.get("quota") or 0)
+    amount = None
+    m = re.search(r"[￥$＄]\s*([\d,]+(?:\.\d+)?)", content)
+    if m:
+        amount = float(m.group(1).replace(",", ""))
+    elif quota:
+        amount = abs(quota) / 500000
+    detail = ""
+    if amount is not None:
+        sign = "+" if quota >= 0 else "−"
+        detail = f"{sign}${amount:,.2f}"
+    return {
+        "tag": "额度调整",
+        "text": content or "管理员调整了额度",
+        "detail": detail,
+        "site": key,
+    }
+
+
+def fetch_admin_log_events(key: str, spec: dict, state: dict,
+                           timeout: int) -> list[dict]:
+    """顺带看一眼管理类日志（管理员加/减额度），把金额写成事件。
+
+    日志接口只保留最近几天，所以按 id 去重：第一次跑只记基线，不发事件，
+    免得一上来就把历史记录全弹一遍。站点不支持这个接口时静默跳过。
+    """
+    store = state.setdefault("admin_log", {})
+    last_id = int(store.get(key) or 0)
+    try:
+        site = Site(key, spec, timeout)
+        site.status()
+        ok, _err = ensure_session(site, key, site_config(key))
+        if not ok:
+            return []
+        reply = site.call("/api/log/self?p=1&page_size=20&type=3")
+        data = ((reply.json() or {}).get("data") or {})
+        items = data.get("items") or []
+    except Exception:                                  # noqa: BLE001
+        return []
+    if not items:
+        return []
+
+    ids = [int(x.get("id") or 0) for x in items]
+    newest = max(ids)
+    if last_id == 0:                    # 首次只建基线
+        store[key] = newest
+        return []
+    fresh = [x for x in items if int(x.get("id") or 0) > last_id]
+    store[key] = max(newest, last_id)
+    if not fresh:
+        return []
+
+    events = []
+    for x in sorted(fresh, key=lambda r: int(r.get("id") or 0)):
+        events.append(_admin_log_to_event(x, key))
+    return events
+
+
 def main_watch(argv=None) -> int:
     if sys.stdout is None:
         try:
@@ -1523,6 +1584,11 @@ def main_watch(argv=None) -> int:
             new_events.extend(events)
         snap["error"] = ""
         sites[key] = snap
+
+        # 管理类日志：管理员加/减额度这种，单独看一眼
+        for ev in fetch_admin_log_events(key, spec, state, args.timeout):
+            _log(f"[{key}] {ev['tag']}　{ev['text']}　{ev['detail']}")
+            new_events.append(ev)
 
     state["last_run"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     save_json(WATCH_STATE_PATH, state)
