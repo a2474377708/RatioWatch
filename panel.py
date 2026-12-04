@@ -42,6 +42,8 @@ HTML_PATH = BASE_DIR / "panel.html"
 
 SITE_KEYS = ("anyrouter", "agentrouter")
 SAVEABLE = ("enabled", "username", "password", "cookie", "access_token")
+ACCOUNT_FIELDS = ("label", "username", "password", "cookie", "access_token",
+                  "user_id", "auth", "enabled")
 
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -67,21 +69,50 @@ def _load_config() -> dict:
         return {}
 
 
+def _accounts_view(item: dict, key: str) -> list[dict]:
+    """只读地展开某站的账号列表；老的单账号字段自动当成一个账号。"""
+    raw = item.get("accounts")
+    if not isinstance(raw, list) or not raw:
+        has = any(item.get(k) for k in ("username", "password", "cookie", "access_token"))
+        raw = [item] if has else []
+    out = []
+    for i, a in enumerate(raw):
+        if not isinstance(a, dict):
+            continue
+        user = str(a.get("username") or "")
+        out.append({
+            "id": str(a.get("id") or f"{key}-{i + 1}"),
+            "label": str(a.get("label") or ""),
+            "name": str(a.get("label") or ("主号" if i == 0 else f"账号{i + 1}")),
+            "username": "(环境变量)" if user.startswith("env:") else user,
+            "enabled": a.get("enabled", True),
+            "auth": str(a.get("auth") or "password"),
+            "has_password": bool(a.get("password")),
+            "has_cookie": bool(a.get("cookie")),
+            "has_token": bool(a.get("access_token")),
+        })
+    return out
+
+
 def _config_summary() -> dict:
     cfg = _load_config()
+    state = _sites_from_state()
     out = {}
     for key, item in (cfg.get("sites") or {}).items():
-        user = str(item.get("username") or "")
+        accs = _accounts_view(item, key)
+        for a in accs:                    # 每个账号只认自己的结果
+            st = state.get(f"{key}::{a['id']}")
+            if st is None and len(accs) == 1:
+                st = state.get(key)       # 老格式只有站点级记录时才兜底
+            a["state"] = st or {}
         out[key] = {
             "enabled": item.get("enabled", True),
-            "username": "(环境变量)" if user.startswith("env:") else user,
-            "has_password": bool(item.get("password")),
-            "has_cookie": bool(item.get("cookie")),
-            "has_token": bool(item.get("access_token")),
+            "accounts": accs,
+            "username": accs[0]["username"] if accs else "",
+            "has_credential": any(a["has_password"] or a["has_cookie"] or a["has_token"]
+                                  for a in accs),
             "browser_profile": (BASE_DIR / ".browser" / key).exists(),
         }
-        out[key]["has_credential"] = (out[key]["has_password"] and bool(user)) \
-            or out[key]["has_cookie"] or out[key]["has_token"]
     return out
 
 
@@ -175,6 +206,87 @@ def _save_site_config(site: str, fields: dict) -> tuple[bool, str]:
     except OSError as exc:
         return False, f"写入 config.json 失败：{exc}"
     return True, "已保存：" + ", ".join(changed)
+
+
+def _ensure_accounts(cfg: dict, site: str) -> list:
+    """拿到某站的 accounts 列表；老的单账号字段自动迁移成一条。"""
+    site_cfg = cfg.setdefault("sites", {}).setdefault(site, {})
+    accs = site_cfg.get("accounts")
+    if isinstance(accs, list):
+        return accs
+    accs = []
+    has = any(site_cfg.get(k) for k in ("username", "password", "cookie", "access_token"))
+    if has:
+        accs.append({
+            "id": f"{site}-1",
+            "label": "",
+            "username": site_cfg.pop("username", "") or "",
+            "password": site_cfg.pop("password", "") or "",
+            "cookie": site_cfg.pop("cookie", "") or "",
+            "access_token": site_cfg.pop("access_token", "") or "",
+            "user_id": site_cfg.pop("user_id", "") or "",
+            "auth": site_cfg.pop("auth", "password") or "password",
+            "enabled": True,
+        })
+    site_cfg["accounts"] = accs
+    return accs
+
+
+def _save_account(site: str, action: str, acc_id: str,
+                  fields: dict) -> tuple[bool, str]:
+    """新增 / 修改 / 删除单个账号。密码或 cookie 留空表示不修改。"""
+    if site not in SITE_KEYS:
+        return False, f"未知站点：{site}"
+    cfg = _load_config()
+    accs = _ensure_accounts(cfg, site)
+    action = (action or "").strip().lower()
+
+    if action == "add":
+        ids = {str(a.get("id")) for a in accs if isinstance(a, dict)}
+        n = 1
+        while f"{site}-{n}" in ids:
+            n += 1
+        acc = {"id": f"{site}-{n}", "label": "", "username": "", "password": "",
+               "cookie": "", "access_token": "", "user_id": "",
+               "auth": "password", "enabled": True}
+        if not accs:
+            acc["label"] = "主号"
+        accs.append(acc)
+        msg = "已添加账号，填好账号密码后保存"
+    elif action in ("update", "delete"):
+        idx = next((i for i, a in enumerate(accs)
+                    if isinstance(a, dict) and str(a.get("id")) == str(acc_id)), -1)
+        if idx < 0:
+            return False, "找不到这个账号，刷新一下再试"
+        if action == "delete":
+            if len(accs) <= 1:
+                return False, "至少留一个账号，不能全删"
+            accs.pop(idx)
+            msg = "已删除账号"
+        else:
+            acc = accs[idx]
+            for k in ACCOUNT_FIELDS:
+                if k not in fields:
+                    continue
+                v = fields[k]
+                if isinstance(v, str):
+                    v = v.strip()
+                if k in ("password", "cookie", "access_token") and not v:
+                    continue                    # 留空 = 不改，避免误清空
+                if k == "auth" and v not in ("password", "cookie"):
+                    continue
+                acc[k] = v
+            msg = "已保存账号"
+    else:
+        return False, "未知操作"
+
+    tmp = CONFIG_PATH.with_suffix(".json.tmp")
+    try:
+        tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, CONFIG_PATH)
+    except OSError as exc:
+        return False, f"写入 config.json 失败：{exc}"
+    return True, msg
 
 
 def _run(args: list[str], tag: str, script: Path = APP) -> None:
@@ -334,6 +446,21 @@ class Handler(BaseHTTPRequestHandler):
                 return
             _run(["signin", "--login", "--site", site], f"login:{site}")
             self._json({"ok": True, "message": "登录窗口即将打开，在窗口里登录即可"})
+        elif path == "/api/account":
+            ok, msg = _save_account(site, payload.get("action"),
+                                    payload.get("id"), payload.get("fields") or {})
+            if not ok:
+                self._json({"ok": False, "message": msg}, 400)
+                return
+            accts = (_config_summary().get(site) or {}).get("accounts", [])
+            result = {"ok": True, "message": msg, "accounts": accts}
+            if payload.get("then_run"):
+                with _lock:
+                    busy = bool(_runtime["running"])
+                if not busy:
+                    _run(["signin", "--site", site], f"run:{site}")
+                    result["message"] += "，已开始签到验证"
+            self._json(result)
         elif path == "/api/config":
             ok, msg = _save_site_config(site, payload.get("fields") or {})
             if not ok:

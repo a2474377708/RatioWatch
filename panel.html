@@ -79,6 +79,28 @@
   .card-btns{display:flex;gap:8px;margin-top:14px}
   .card-btns button{flex:1;padding:8px 10px;font-size:13px}
 
+  /* 多账号列表 */
+  .acct-list{display:flex;flex-direction:column;gap:9px;margin-top:14px}
+  .acct{border:1px solid #e9edf4;border-radius:11px;padding:11px 12px;background:#fcfdff;transition:.15s}
+  .acct:hover{border-color:#d8e2f3;background:#fafcff}
+  .acct.off{opacity:.55}
+  .acct-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .acct-name{font-weight:660;font-size:13.5px;color:var(--ink)}
+  .acct-money{margin-left:auto;font-size:17px;font-weight:680;letter-spacing:-.3px;
+              font-variant-numeric:tabular-nums;color:var(--ink)}
+  .acct-money.empty{font-size:13.5px;font-weight:500;color:#b9bfca}
+  .acct-sub{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:7px;
+            color:var(--muted);font-size:11.5px}
+  .acct-sub .lnk{margin-left:auto;background:none;border:none;color:var(--accent);
+                 font-size:12px;font-weight:600;cursor:pointer;padding:2px 4px;border-radius:5px}
+  .acct-sub .lnk:hover{background:var(--accent-soft)}
+  .acct-empty{color:var(--muted);font-size:12.5px;padding:12px 2px;text-align:center;
+              border:1px dashed #dfe5ef;border-radius:10px}
+  .acct-form-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+  .acct-form-head b{font-size:12.5px;color:#3f4a63}
+  .cfg .danger{color:var(--bad);border-color:#f1cccc}
+  .cfg .danger:hover{background:#fdf3f3}
+
   /* 内联登录 / 凭据区 */
   .cfg{display:none;margin-top:12px;padding:13px 13px 12px;border-radius:11px;
        background:var(--accent-soft);border:1px solid #dbe5fb}
@@ -220,30 +242,12 @@
           <a class="host" href="https://anyrouter.top" target="_blank" rel="noreferrer">anyrouter.top ↗</a></div>
         <span class="pill idle" id="pill-anyrouter"><span class="dot"></span>未运行</span>
       </div>
-      <div class="money"><b class="empty" id="q-anyrouter">—</b><span>剩余额度</span></div>
-      <div class="facts">
-        <div class="meta">
-          <span><i>已用</i> <b id="uq-anyrouter">—</b></span>
-          <span><i>方式</i> <b id="mode-anyrouter">—</b></span>
-        </div>
-        <div class="meta"><span id="acct-anyrouter">尚未登录</span></div>
-      </div>
-      <div class="msg"><span id="msg-anyrouter">还没跑过，点下面按钮开始</span><span class="t" id="time-anyrouter"></span></div>
+      <div class="acct-list" id="accts-anyrouter"></div>
       <div class="card-btns">
-        <button data-run="anyrouter">立即签到</button>
-        <button data-toggle="anyrouter">账号 / Cookie</button>
+        <button data-run="anyrouter">全部签到</button>
+        <button data-add="anyrouter">+ 添加账号</button>
       </div>
-
-      <div class="cfg" id="cfg-anyrouter">
-        <p class="cfg-hint">两种方式任选：填<strong>账号密码</strong>（优先），或只贴 <strong>Cookie</strong>（账号密码失效时兜底）。
-          密码留空表示不修改。</p>
-        <div class="row"><input id="user-anyrouter" placeholder="用户名或邮箱" autocomplete="off"></div>
-        <div class="gap"></div>
-        <div class="row"><input id="pass-anyrouter" type="password" placeholder="密码（留空 = 不修改）" autocomplete="new-password"></div>
-        <div class="sep"><span>或者只贴 Cookie（可选）</span></div>
-        <textarea id="cookie-anyrouter" rows="3" placeholder="请求头形式：session=xxx; acw_tc=yyy　或 Netscape 导出的整段"></textarea>
-        <div class="savebar"><button class="small" data-save="anyrouter">保存并签到</button></div>
-      </div>
+      <div class="cfg" id="cfg-anyrouter"></div>
     </div>
 
     <!-- Agent Router -->
@@ -253,30 +257,12 @@
           <a class="host" href="https://agentrouter.org" target="_blank" rel="noreferrer">agentrouter.org ↗</a></div>
         <span class="pill idle" id="pill-agentrouter"><span class="dot"></span>未运行</span>
       </div>
-      <div class="money"><b class="empty" id="q-agentrouter">—</b><span>剩余额度</span></div>
-      <div class="facts">
-        <div class="meta">
-          <span><i>已用</i> <b id="uq-agentrouter">—</b></span>
-          <span><i>方式</i> <b id="mode-agentrouter">—</b></span>
-        </div>
-        <div class="meta"><span id="acct-agentrouter">尚未登录</span></div>
-      </div>
-      <div class="msg"><span id="msg-agentrouter">还没跑过，点下面按钮开始</span><span class="t" id="time-agentrouter"></span></div>
+      <div class="acct-list" id="accts-agentrouter"></div>
       <div class="card-btns">
-        <button data-run="agentrouter">立即签到</button>
-        <button data-toggle="agentrouter">账号 / Cookie</button>
+        <button data-run="agentrouter">全部签到</button>
+        <button data-add="agentrouter">+ 添加账号</button>
       </div>
-
-      <div class="cfg" id="cfg-agentrouter">
-        <p class="cfg-hint">签到由「登录」这个动作触发，所以主要靠<strong>账号密码</strong>（优先）；Cookie 仅作备用。
-          密码留空表示不修改。</p>
-        <div class="row"><input id="user-agentrouter" placeholder="用户名或邮箱" autocomplete="off"></div>
-        <div class="gap"></div>
-        <div class="row"><input id="pass-agentrouter" type="password" placeholder="密码（留空 = 不修改）" autocomplete="new-password"></div>
-        <div class="sep"><span>或者贴 Cookie（可选，备用）</span></div>
-        <textarea id="cookie-agentrouter" rows="2" placeholder="仅在账号密码不可用时使用"></textarea>
-        <div class="savebar"><button class="small" data-save="agentrouter">保存并签到</button></div>
-      </div>
+      <div class="cfg" id="cfg-agentrouter"></div>
     </div>
 
   </div>
@@ -363,34 +349,149 @@ for (const id of ['nf-signin', 'nf-price']) {
   if (el) el.addEventListener('change', () => { el.dataset.touched = '1'; });
 }
 
+function esc(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g,
+    c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function renderAccounts(key){
+  const cfg = (state.config || {})[key] || {};
+  const list = cfg.accounts || [];
+  const box = $('accts-' + key);
+  if (!box) return;
+  if (!list.length){
+    box.innerHTML = '<div class="acct-empty">还没有账号，点下面「+ 添加账号」</div>';
+    return;
+  }
+  box.innerHTML = list.map(a => {
+    const st = a.state || {};
+    const has = st.checked_at;
+    const cls = !has ? 'idle' : (st.ok ? 'ok' : 'bad');
+    const txt = !has ? '未运行' : (st.ok ? '已签到' : '失败');
+    const quota = (st.quota === null || st.quota === undefined) ? '—' : money(st.quota);
+    const user = a.username && a.username !== '(环境变量)' ? a.username : '未配置账号';
+    return `<div class="acct${a.enabled === false ? ' off' : ''}" data-id="${esc(a.id)}">
+      <div class="acct-head">
+        <span class="acct-name">${esc(a.name)}</span>
+        ${a.enabled === false ? '<span class="pill idle">已停用</span>' : ''}
+        <span class="acct-money${st.quota == null ? ' empty' : ''}">${quota}</span>
+      </div>
+      <div class="acct-sub">
+        <span>${esc(user)}</span>
+        <span class="pill ${cls}">${txt}</span>
+        <span>${esc(has || '')}</span>
+        <button class="lnk" data-edit="${esc(a.id)}" data-key="${key}">编辑</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function openAccountForm(key, id){
+  const cfg = (state.config || {})[key] || {};
+  const a = (cfg.accounts || []).find(x => String(x.id) === String(id)) || {};
+  const box = $('cfg-' + key);
+  if (!box) return;
+  box.classList.add('open');
+  box.innerHTML = `
+    <div class="acct-form-head"><b>${id ? '编辑账号' : '新账号'}</b>
+      <span style="font-size:11.5px;color:#7a869e">密码 / Cookie 留空表示不修改</span></div>
+    <div class="row"><input id="fl-${key}" placeholder="备注（可选，比如「小号」）" value="${esc(a.label || '')}"></div>
+    <div class="gap"></div>
+    <div class="row"><input id="fu-${key}" placeholder="用户名或邮箱" autocomplete="off" value="${esc(a.username && a.username !== '(环境变量)' ? a.username : '')}"></div>
+    <div class="gap"></div>
+    <div class="row"><input id="fp-${key}" type="password" placeholder="密码" autocomplete="new-password"></div>
+    <div class="sep"><span>或者只贴 Cookie</span></div>
+    <textarea id="fc-${key}" rows="2" placeholder="请求头形式：session=xxx; acw_tc=yyy"></textarea>
+    <div class="savebar">
+      <button class="small" data-accsave="1" data-key="${key}" data-id="${esc(id || '')}">保存</button>
+      <button class="small" data-accclose="1" data-key="${key}" data-id="${esc(id || '')}">取消</button>
+      ${id ? `<button class="small danger" data-accdel="1" data-key="${key}" data-id="${esc(id)}">删除</button>` : ''}
+    </div>`;
+}
+
+async function saveAccount(key, id){
+  const fields = {
+    label: ($('fl-' + key) || {}).value || '',
+    username: ($('fu-' + key) || {}).value || '',
+    password: ($('fp-' + key) || {}).value || '',
+    cookie: ($('fc-' + key) || {}).value || '',
+    enabled: true,
+  };
+  const body = {site: key, action: 'update', id, fields};
+  const r = await post('/api/account', body);
+  toast(r.message || (r.ok ? '已保存' : '保存失败'));
+  if (r.ok){
+    $('cfg-' + key).classList.remove('open');
+    $('cfg-' + key).innerHTML = '';
+    await refresh();
+  }
+}
+
+async function addAccount(key){
+  const r = await post('/api/account', {site: key, action: 'add'});
+  if (!r.ok){ toast(r.message || '添加失败'); return; }
+  await refresh();
+  const accts = (r.accounts || []);
+  const fresh = accts[accts.length - 1];
+  openAccountForm(key, fresh ? fresh.id : '');
+}
+
+async function deleteAccount(key, id){
+  if (!confirm('确定删除这个账号？')) return;
+  const r = await post('/api/account', {site: key, action: 'delete', id});
+  toast(r.message || (r.ok ? '已删除' : '删除失败'));
+  if (r.ok){
+    $('cfg-' + key).classList.remove('open');
+    $('cfg-' + key).innerHTML = '';
+    await refresh();
+  }
+}
+
+document.addEventListener('click', async (e) => {
+  const t = e.target.closest('[data-add],[data-edit],[data-accsave],[data-accclose],[data-accdel]');
+  if (!t) return;
+  const key = t.dataset.key;
+  if (t.dataset.add)      { await addAccount(t.dataset.add); }
+  else if (t.dataset.edit){ openAccountForm(t.dataset.key, t.dataset.edit); }
+  else if (t.dataset.accsave)  { await saveAccount(t.dataset.key, t.dataset.id); }
+  else if (t.dataset.accdel)   { await deleteAccount(t.dataset.key, t.dataset.id); }
+  else if (t.dataset.accclose){
+    const k = t.dataset.key, id = t.dataset.id;
+    const box = $('cfg-' + k);
+    box.classList.remove('open'); box.innerHTML = '';
+    if (id){
+      const cfg = (state.config || {})[k] || {};
+      const a = (cfg.accounts || []).find(x => String(x.id) === String(id));
+      if (a && !a.username && !a.has_password && !a.has_cookie && !a.has_token){
+        await post('/api/account', {site: k, action: 'delete', id});
+        await refresh();
+      }
+    }
+  }
+});
+
 function updateUI(){
   if (!state) return;
   const rt = state.runtime || {};
   busy = !!rt.running;
 
   for (const key of KEYS){
-    const d = (state.sites || {})[key] || {};
     const cfg = (state.config || {})[key] || {};
+    const accs = cfg.accounts || [];
+    const sts = accs.map(a => a.state || {});
+    const running = rt.running === 'run:' + key || rt.running === 'run:all'
+                 || rt.running === 'login:' + key;
 
-    if (rt.running === 'login:' + key)                                setPill(key, 'warn', '等待登录', true);
-    else if (rt.running === 'run:' + key || rt.running === 'run:all')  setPill(key, 'warn', '运行中', true);
-    else if (!d.checked_at)                                           setPill(key, 'idle', '未运行', false);
-    else if (d.ok)                                                    setPill(key, 'ok', '已签到', false);
-    else                                                              setPill(key, 'bad', '失败', false);
-
-    const qEl = $('q-' + key);
-    qEl.textContent = money(d.quota);
-    qEl.className = (d.quota === null || d.quota === undefined) ? 'empty' : '';
-    $('uq-' + key).textContent = money(d.used_quota);
-    $('mode-' + key).textContent = d.mode === 'browser' ? '浏览器' : (d.mode === 'http' ? '接口' : '—');
-
-    const acct = [d.username, d.display_name && d.display_name !== d.username ? d.display_name : '',
-                  d.group ? '分组 ' + d.group : ''].filter(Boolean).join('　·　') || '尚未登录';
-    $('acct-' + key).textContent = acct;
-
-    $('msg-' + key).textContent = d.message || '还没跑过，点下面按钮开始';
-    $('time-' + key).textContent = d.checked_at || '';
-
+    if (running)                setPill(key, 'warn', '运行中', true);
+    else if (!accs.length)      setPill(key, 'idle', '无账号', false);
+    else {
+      const done = sts.filter(x => x.checked_at);
+      const bad = done.filter(x => !x.ok);
+      if (!done.length)         setPill(key, 'idle', '未运行', false);
+      else if (bad.length)      setPill(key, 'bad', `${bad.length} 个失败`, false);
+      else                      setPill(key, 'ok', '已签到', false);
+    }
+    renderAccounts(key);
   }
 
   $('runAll').disabled = busy;
@@ -428,15 +529,6 @@ async function refresh(){
     const si = $('sched-signin'), se = $('sched-every');
     if (si && !si.value && sch.signin) si.value = (sch.signin || []).join(', ');
     if (se && !se.value && sch.watch_every) se.value = sch.watch_every;
-
-    for (const key of KEYS){
-      const el = $('user-' + key);
-      if (!el) continue;
-      const cfgUser = ((state.config || {})[key] || {}).username || '';
-      if (cfgUser && cfgUser !== '(环境变量)' && document.activeElement !== el && !el.value){
-        el.value = cfgUser;
-      }
-    }
   } catch (e) {
     $('sub').textContent = '面板服务未响应';
   }
@@ -514,11 +606,9 @@ $('master').onchange = async () => {
 document.addEventListener('click', async ev => {
   const t = ev.target;
   if (t.tagName !== 'BUTTON') return;
-  const run = t.dataset.run, login = t.dataset.login, save = t.dataset.save,
-        toggle = t.dataset.toggle, cancel = t.dataset.cancel, watch = t.dataset.watch,
+  const run = t.dataset.run, login = t.dataset.login,
+        cancel = t.dataset.cancel, watch = t.dataset.watch,
         sched = t.dataset.sched;
-
-  if (toggle){ $('cfg-' + toggle).classList.toggle('open'); return; }
 
   if ('notif' in t.dataset){
     const r = await post('/api/notify', {signin: $('nf-signin').value, price: $('nf-price').value});
@@ -550,37 +640,6 @@ document.addEventListener('click', async ev => {
   if (cancel){
     const r = await post('/api/cancel', {site:cancel});
     toast(r.message || '已取消'); refresh(); return;
-  }
-  if (save){
-    const fields = {};
-    if (save === 'anyrouter'){
-      const u = $('user-anyrouter').value.trim();
-      const p = $('pass-anyrouter').value;
-      const ck = $('cookie-anyrouter').value.trim();
-      if (!u && !p && !ck){ toast('账号密码或 Cookie 至少填一项'); return; }
-      if (u) fields.username = u;
-      if (p) fields.password = p;
-      if (ck) fields.cookie = ck;
-    } else {
-      const u = $('user-agentrouter').value.trim();
-      const p = $('pass-agentrouter').value;
-      const ck = $('cookie-agentrouter').value.trim();
-      if (u) fields.username = u;
-      if (p) fields.password = p;
-      if (ck) fields.cookie = ck;
-      if (!u && !p && !ck){ toast('账号、密码或 Cookie 至少填一项'); return; }
-    }
-    const r = await post('/api/config', {site: save, fields, then_run: true});
-    toast(r.message || '已保存');
-    if (r.ok){
-      if (save === 'anyrouter'){
-        $('cookie-anyrouter').value = '';
-        $('pass-anyrouter').value = '';
-      }
-      $('pass-agentrouter').value = '';
-      $('cookie-agentrouter').value = '';
-    }
-    $('output').open = true; refresh();
   }
 });
 

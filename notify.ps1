@@ -139,9 +139,11 @@ $ink  = [System.Drawing.Color]::FromArgb(28, 32, 40)
 $dim  = [System.Drawing.Color]::FromArgb(138, 146, 160)
 $hair = [System.Drawing.Color]::FromArgb(238, 241, 245)
 
-$fontTitle = New-Object System.Drawing.Font("Microsoft YaHei UI", 12, [System.Drawing.FontStyle]::Bold)
+$fontTitle = New-Object System.Drawing.Font("Microsoft YaHei UI", 11.5, [System.Drawing.FontStyle]::Bold)
 $fontRow   = New-Object System.Drawing.Font("Microsoft YaHei UI", 10, [System.Drawing.FontStyle]::Bold)
+$fontAmount= New-Object System.Drawing.Font("Microsoft YaHei UI", 15, [System.Drawing.FontStyle]::Bold)
 $fontDetail= New-Object System.Drawing.Font("Microsoft YaHei UI", 10, [System.Drawing.FontStyle]::Bold)
+$fontNote  = New-Object System.Drawing.Font("Microsoft YaHei UI", 9.5)
 $fontTag   = New-Object System.Drawing.Font("Microsoft YaHei UI", 8.5)
 
 $tagStyle = @{
@@ -149,10 +151,12 @@ $tagStyle = @{
     "新增模型"       = @("#E8F5EC", "#0F8A4D")
     "模型下线"       = @("#FDECEC", "#C0392B")
     "用户组倍率变动" = @("#EAF1FE", "#2F6FEB")
+    "anyrouter"      = @("#EAF1FE", "#2456C7")
+    "agentrouter"    = @("#E8F6EE", "#0B7A45")
     "其他"           = @("#EFF2F6", "#5A6478")
 }
 
-$cardW = 520
+$cardW = 500
 $padL = 20
 $innerW = $cardW - $padL * 2
 
@@ -193,13 +197,40 @@ if ($items.Count -gt 0) {
         $rowText = [string]$it.text
         $detail = [string]$it.detail
         $siteName = [string]$it.site
+        $isAmount = [bool]$it.amount
+        $fontRowUse = $(if ($isAmount) { $fontAmount } else { $fontRow })
+        $fontDetUse = $(if ($isAmount) { $fontNote } else { $fontDetail })
 
         $style = $tagStyle[$tagText]
+        if (-not $style) {          # 站点胶囊带账号时用前缀匹配，比如 "anyrouter · 小号"
+            foreach ($k in @($tagStyle.Keys)) {
+                if ($k -ne "其他" -and $tagText.StartsWith($k, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $style = $tagStyle[$k]
+                    break
+                }
+            }
+        }
         if (-not $style) { $style = $tagStyle["其他"] }
         [System.Drawing.Color]$chipBg = [System.Drawing.ColorTranslator]::FromHtml($style[0])
         [System.Drawing.Color]$chipFg = [System.Drawing.ColorTranslator]::FromHtml($style[1])
 
         $tagW = [System.Windows.Forms.TextRenderer]::MeasureText($tagText, $fontTag).Width + 18
+
+        $rowX = $padL + $tagW + 12
+        $rowW = $cardW - $rowX - $padL
+        $titleW = [System.Windows.Forms.TextRenderer]::MeasureText($rowText, $fontRowUse).Width
+
+        # 先定文字可用宽度（右侧要给站点名留位），再用这个宽度算高度，否则末字会被吃掉
+        $siteW = 0
+        if ($siteName -ne "") {
+            $siteW = [System.Windows.Forms.TextRenderer]::MeasureText($siteName, $fontTag).Width + 6
+        }
+        $titleW2 = $rowW - $siteW
+        if ($titleW2 -lt 120) { $titleW2 = $rowW; $siteW = 0 }
+
+        $rowH = [System.Windows.Forms.TextRenderer]::MeasureText(
+            $rowText, $fontRowUse, (New-Object System.Drawing.Size($titleW2, 0)), "WordBreak").Height
+        $chipTop = $y + [Math]::Max(0, [int](($rowH - 24) / 2))   # 胶囊与文字垂直居中
 
         $chip = New-Object System.Windows.Forms.Label
         $chip.Text = $tagText
@@ -209,33 +240,20 @@ if ($items.Count -gt 0) {
         $chip.AutoSize = $false
         $chip.TextAlign = "MiddleCenter"
         $chip.Size = New-Object System.Drawing.Size($tagW, 24)
-        $chip.Location = New-Object System.Drawing.Point($padL, ($y + 4))
+        $chip.Location = New-Object System.Drawing.Point($padL, $chipTop)
         $chipRound = New-Object System.Drawing.Drawing2D.GraphicsPath
-        $chipRound.AddArc(0, 0, 8, 8, 180, 90)
-        $chipRound.AddArc($tagW - 8, 0, 8, 8, 270, 90)
-        $chipRound.AddArc($tagW - 8, 16, 8, 8, 0, 90)
-        $chipRound.AddArc(0, 16, 8, 8, 90, 90)
+        $chipRound.AddArc(0, 0, 24, 24, 180, 90)
+        $chipRound.AddArc($tagW - 24, 0, 24, 24, 270, 90)
+        $chipRound.AddArc($tagW - 24, 0, 24, 24, 0, 90)
+        $chipRound.AddArc(0, 0, 24, 24, 90, 90)
         $chipRound.CloseFigure()
         $chip.Region = New-Object System.Drawing.Region($chipRound)
         $form.Controls.Add($chip)
         $controls += $chip
 
-        $rowX = $padL + $tagW + 12
-        $rowW = $cardW - $rowX - $padL
-        $rowH = [System.Windows.Forms.TextRenderer]::MeasureText(
-            $rowText, $fontRow, (New-Object System.Drawing.Size($rowW, 0)), "WordBreak").Height
-        $titleW = [System.Windows.Forms.TextRenderer]::MeasureText($rowText, $fontRow).Width
-
-        $siteW = 0
-        if ($siteName -ne "") {
-            $siteW = [System.Windows.Forms.TextRenderer]::MeasureText($siteName, $fontTag).Width + 6
-        }
-        $titleW2 = $rowW - $siteW
-        if ($titleW2 -lt 120) { $titleW2 = $rowW; $siteW = 0 }
-
         $lblRow = New-Object System.Windows.Forms.Label
         $lblRow.Text = $rowText
-        $lblRow.Font = $fontRow
+        $lblRow.Font = $fontRowUse
         $lblRow.ForeColor = $ink
         $lblRow.BackColor = [System.Drawing.Color]::White
         $lblRow.AutoSize = $false
@@ -261,13 +279,13 @@ if ($items.Count -gt 0) {
         $rowTotal = $rowH
         if ($detail -ne "") {
             $detH = [System.Windows.Forms.TextRenderer]::MeasureText(
-                $detail, $fontDetail, (New-Object System.Drawing.Size($rowW, 0)), "WordBreak").Height
-            $detW = [System.Windows.Forms.TextRenderer]::MeasureText($detail, $fontDetail).Width
+                $detail, $fontDetUse, (New-Object System.Drawing.Size($rowW, 0)), "WordBreak").Height
+            $detW = [System.Windows.Forms.TextRenderer]::MeasureText($detail, $fontDetUse).Width
 
             $lblDet = New-Object System.Windows.Forms.Label
             $lblDet.Text = $detail
-            $lblDet.Font = $fontDetail
-            $lblDet.ForeColor = [System.Drawing.Color]::FromArgb(43, 52, 68)
+            $lblDet.Font = $fontDetUse
+            $lblDet.ForeColor = $(if ($isAmount) { $dim } else { [System.Drawing.Color]::FromArgb(43, 52, 68) })
             $lblDet.BackColor = [System.Drawing.Color]::White
             $lblDet.AutoSize = $false
 
@@ -280,7 +298,7 @@ if ($items.Count -gt 0) {
             $controls += $lblDet
         }
 
-        $y += [Math]::Max($rowTotal, 26) + 12
+        $y += [Math]::Max($rowTotal, 26) + 13
 
         if ($i -lt $items.Count - 1) {
             $line = New-Object System.Windows.Forms.Panel
@@ -310,10 +328,10 @@ if ($items.Count -gt 0) {
     }
 }
 
-$cardH = $y + 14
+$cardH = $y + 16
 $form.ClientSize = New-Object System.Drawing.Size($cardW, $cardH)
 
-$r = 12
+$r = 16
 $geo = New-Object System.Drawing.Drawing2D.GraphicsPath
 $geo.AddArc(0, 0, $r * 2, $r * 2, 180, 90)
 $geo.AddArc($cardW - $r * 2, 0, $r * 2, $r * 2, 270, 90)
@@ -324,7 +342,7 @@ $form.Region = New-Object System.Drawing.Region($geo)
 
 $strip = New-Object System.Windows.Forms.Panel
 $strip.Location = New-Object System.Drawing.Point(0, 0)
-$strip.Size = New-Object System.Drawing.Size(6, $cardH)
+$strip.Size = New-Object System.Drawing.Size(5, $cardH)
 $strip.BackColor = $accentColor
 $form.Controls.Add($strip)
 
@@ -394,6 +412,7 @@ if ($Shot -ne "") {
             $bmp.Dispose()
         } catch { }
         $shotTimer.Stop()
+        $form.Close()          # 截图模式：拍完就关，不留在屏幕上
     })
     $shotTimer.Start()
 }

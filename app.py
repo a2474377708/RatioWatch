@@ -345,16 +345,64 @@ def load_config() -> dict:
         return json.load(fh)
 
 
-def site_config(key: str) -> dict:
+# 当前正在处理的账号。签到是串行跑的，用它让 save_cookies / save_token 知道
+# 这次拿到的凭据该写进哪个账号，而不是一律写到站点顶上。
+_ACC_CTX = {"key": None, "id": None}
+
+
+def _account_holder(cfg: dict, key: str) -> dict:
+    """从整份 config 里取出「当前账号」那一段，供写回 cookie / token。"""
+    site = cfg.setdefault("sites", {}).setdefault(key, {})
+    accounts = site.get("accounts")
+    if isinstance(accounts, list) and accounts:
+        want = _ACC_CTX.get("id") if _ACC_CTX.get("key") == key else None
+        for item in accounts:
+            if isinstance(item, dict) and want and item.get("id") == want:
+                return item
+        return accounts[0] if isinstance(accounts[0], dict) else site
+    return site                     # 老格式：账号字段直接挂在站点上
+
+
+def site_accounts(key: str) -> list[dict]:
+    """某站配的所有账号。老格式（字段直接挂在站点上）自动当成一个账号。"""
     cfg = (load_config().get("sites") or {}).get(key, {})
-    return {
-        "enabled": cfg.get("enabled", True),
-        "username": _resolve(cfg.get("username"), f"{key.upper()}_USER"),
-        "password": _resolve(cfg.get("password"), f"{key.upper()}_PASS"),
-        "cookie": _resolve(cfg.get("cookie"), f"{key.upper()}_COOKIE"),
-        "user_id": cfg.get("user_id") or None,
-        "access_token": cfg.get("access_token") or None,
-    }
+    raw = cfg.get("accounts")
+    if not isinstance(raw, list) or not raw:
+        has = any(cfg.get(k) for k in ("username", "password", "cookie", "access_token"))
+        raw = [cfg] if has else []
+    out = []
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            continue
+        n = i + 1
+        user = _resolve(item.get("username"), f"{key.upper()}_USER")
+        label = str(item.get("label") or "")
+        out.append({
+            "id": str(item.get("id") or f"{key}-{n}"),
+            "label": label,
+            "name": label or ("主号" if n == 1 else f"账号{n}"),
+            "username": user,
+            "password": _resolve(item.get("password"), f"{key.upper()}_PASS"),
+            "cookie": _resolve(item.get("cookie"), f"{key.upper()}_COOKIE"),
+            "user_id": item.get("user_id") or None,
+            "access_token": item.get("access_token") or None,
+            "auth": str(item.get("auth") or "password"),
+            "enabled": item.get("enabled", True),
+        })
+    return out
+
+
+def site_config(key: str) -> dict:
+    """单账号场景用（倍率检测这类站点级操作）：返回第一个账号的凭据。"""
+    cfg = (load_config().get("sites") or {}).get(key, {})
+    accs = site_accounts(key)
+    if not accs:
+        return {"enabled": cfg.get("enabled", True), "username": "", "password": "",
+                "cookie": "", "user_id": None, "access_token": None,
+                "auth": "password", "label": "", "name": "", "id": ""}
+    first = dict(accs[0])
+    first["enabled"] = cfg.get("enabled", True) and first.get("enabled", True)
+    return first
 
 
 def record_state(key: str, result: dict) -> None:
@@ -603,7 +651,7 @@ def save_token_to_config(key: str, token: str) -> None:
     if not token:
         return
     cfg = load_config()
-    cfg.setdefault("sites", {}).setdefault(key, {})["access_token"] = token
+    _account_holder(cfg, key)["access_token"] = token
     tmp = CONFIG_PATH.with_suffix(".json.tmp")
     try:
         tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -618,7 +666,7 @@ def save_cookies_to_config(key: str, cookies: list[dict]) -> str:
     parts = [f"{c['name']}={c['value']}" for c in cookies if c.get("name")]
     blob = "; ".join(parts)
     cfg = load_config()
-    cfg.setdefault("sites", {}).setdefault(key, {})["cookie"] = blob
+    _account_holder(cfg, key)["cookie"] = blob
     tmp = CONFIG_PATH.with_suffix(".json.tmp")
     try:
         tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1276,47 +1324,72 @@ def main_signin(argv=None) -> int:
     results = {}
     for key in targets:
         spec = SITE_SPECS[key]
-        cfg = site_config(key)
-        if not cfg["enabled"] and not args.site:
+        site_cfg = (load_config().get("sites") or {}).get(key, {})
+        if site_cfg.get("enabled", True) is False and not args.site:
             _log(f"[{key}] config 中已禁用，跳过")
             continue
-        use_browser = (bool(spec.get("browser"))
-                       and not (cfg["username"] and cfg["password"])
-                       and not cfg["cookie"])
-        try:
-            if args.login:
-                if not spec.get("browser"):
-                    _log(f"[{key}] 本站不需要浏览器登录，直接填账号密码即可")
-                    continue
-                _log(f"[{key}] 浏览器登录模式")
-                res = run_browser(key, spec, args.timeout, login_only=True,
-                                  wait_login=args.wait_login)
-                if res["ok"]:
-                    # 登录后立刻用刚存下的 cookie/令牌走一次接口模式，顺手签到
-                    _log(f"[{key}] 登录完成，接着走接口模式签到")
-                    res2 = run_site(key, spec, site_config(key), args.timeout,
-                                    args.verbose, False)
-                    if res2["ok"]:
-                        res = res2
-                    else:
-                        _log(f"[{key}] 接口模式未成功：{res2['message']}")
-            elif use_browser:
-                _log(f"[{key}] 无账号密码，走浏览器模式（复用 .browser/{key}）")
-                res = run_browser(key, spec, args.timeout)
+
+        # 浏览器手动登录是站点级的（profile 按站点存），整套只跑一次
+        if args.login:
+            if not spec.get("browser"):
+                _log(f"[{key}] 本站不需要浏览器登录，直接填账号密码即可")
+                continue
+            _log(f"[{key}] 浏览器登录模式")
+            res = run_browser(key, spec, args.timeout, login_only=True,
+                              wait_login=args.wait_login)
+            if not res["ok"]:
+                results[f"{key}::login"] = res
+                continue
+            # 登录后立刻用刚存下的 cookie/令牌走一次接口模式，顺手签到
+            _log(f"[{key}] 登录完成，接着走接口模式签到")
+            accs0 = site_accounts(key)
+            cfg0 = accs0[0] if accs0 else site_config(key)
+            res2 = run_site(key, spec, cfg0, args.timeout, args.verbose, False)
+            if res2["ok"]:
+                res = res2
             else:
-                res = run_site(key, spec, cfg, args.timeout, args.verbose, args.status)
-                if (not res["ok"] and spec.get("browser")
-                        and any(k in (res.get("message") or "")
-                                for k in ("登录态无效", "登录态失效", "无法自动续期"))
-                        and (BROWSER_DIR / key).exists()):
-                    _log(f"[{key}] 接口模式登录态失效，改用浏览器模式重试")
-                    res = run_browser(key, spec, args.timeout)
-        except Exception as exc:                       # noqa: BLE001
-            _log(f"[{key}] 异常：{type(exc).__name__}: {exc}")
-            res = _result(False, f"异常：{type(exc).__name__}: {exc}")
-        if not args.login:
+                _log(f"[{key}] 接口模式未成功：{res2['message']}")
+            results[f"{key}::login"] = res
+            continue
+
+        accs = site_accounts(key)
+        if not accs:
+            # 一个账号都没配：退回浏览器模式，复用站点级登录态
+            _log(f"[{key}] 没配置账号，走浏览器模式（复用 .browser/{key}）")
+            try:
+                res = run_browser(key, spec, args.timeout)
+            except Exception as exc:                   # noqa: BLE001
+                _log(f"[{key}] 异常：{type(exc).__name__}: {exc}")
+                res = _result(False, f"异常：{type(exc).__name__}: {exc}")
             record_state(key, res)
-        results[key] = res
+            results[key] = res
+            continue
+
+        multi = len(accs) > 1
+        for acc in accs:
+            if acc.get("enabled") is False:
+                _log(f"[{key}/{acc['name']}] 账号已停用，跳过")
+                continue
+            acc_key = f"{key}::{acc['id']}"
+            _ACC_CTX.update(key=key, id=acc["id"])
+            try:
+                if multi:
+                    _log(f"[{key}/{acc['name']}] 开始签到")
+                res = run_site(key, spec, acc, args.timeout, args.verbose, args.status)
+                if (not res["ok"] and spec.get("browser")
+                        and any(m in (res.get("message") or "")
+                                for m in ("登录态无效", "登录态失效", "无法自动续期"))
+                        and (BROWSER_DIR / key).exists()):
+                    _log(f"[{key}/{acc['name']}] 接口模式登录态失效，改用浏览器模式重试")
+                    res = run_browser(key, spec, args.timeout)
+            except Exception as exc:                   # noqa: BLE001
+                _log(f"[{key}/{acc['name']}] 异常：{type(exc).__name__}: {exc}")
+                res = _result(False, f"异常：{type(exc).__name__}: {exc}")
+            res["account_id"] = acc["id"]
+            res["account_name"] = acc["name"] if multi else ""
+            record_state(acc_key, res)
+            results[acc_key] = res
+        _ACC_CTX.update(key=None, id=None)
 
     if not args.login:
         bad = [k for k, r in results.items() if not r.get("ok")]
@@ -1324,9 +1397,10 @@ def main_signin(argv=None) -> int:
              + (f"；失败 {', '.join(bad)}" if bad else ""))
         alive, strong = notify_pref("signin")
         if alive and not getattr(args, "no_notify", False):
-            title, body = signin_summary(results, prev_quota)
-            _log(f"[notify] {title}｜{body}")
-            notify_system(title, body, strong=strong)
+            title, items = signin_items(results, prev_quota)
+            _log(f"[notify] {title}｜" + " / ".join(
+                f"{it['tag']} {it['text']}" for it in items))
+            notify_system(title, "", strong=strong, items=items)
         return 0 if not bad else 1
     return 0
 
@@ -1525,38 +1599,48 @@ def notify_system(title: str, body: str = "", strong: bool = False,
         return "failed"
 
 
-def signin_summary(results: dict, prev: dict | None = None) -> tuple[str, str]:
-    """每站一行：签到前余额 → 签到后余额（多行用 || 分隔，交给通知卡片换行）。
+def signin_items(results: dict, prev: dict | None = None) -> tuple[str, list]:
+    """签到卡片：每站一行，站点胶囊 + 签到后余额（大字号）+ 签到前余额说明。
 
-    左边优先用本次签到前实时查到的值（quota_before）—— 那是签到前一两秒的真实余额，
-    差值才是签到到账了多少。只有拿不到实时值时才退回 state 里的旧快照，否则隔夜的
-    正常消耗会被显示成「签到让钱变少」。
+    左边优先用本次签到前实时查到的值（quota_before）—— 那是签到前一两秒的真实余额。
+    只有拿不到实时值时才退回 state 里的旧快照，否则隔夜的正常消耗会被当成签到扣钱。
     """
     prev = prev or {}
     ok_n = sum(1 for r in results.values() if r.get("ok"))
     order = {k: i for i, k in enumerate(SITE_SPECS)}
-    lines = []
-    for key in sorted(results, key=lambda k: order.get(k, 99)):
+
+    def sort_key(k: str):
+        return (order.get(k.split("::")[0], 99), k)
+
+    items = []
+    for key in sorted(results, key=sort_key):
         r = results[key]
-        name = key.ljust(12)
+        base = key.split("::")[0]
+        acc = r.get("account_name") or ""
+        tag = f"{base} · {acc}" if acc else base
         after = r.get("quota")
         if not r.get("ok") and not after:
-            lines.append(f"{name}签到失败")
+            items.append({"tag": tag, "text": "签到失败",
+                          "detail": str(r.get("message") or "")})
             continue
         if after is None:
-            lines.append(f"{name}—")
+            items.append({"tag": tag, "text": "—"})
             continue
-        cur = int(after) / 500000
         before = r.get("quota_before")
         if before is None:              # 老记录没有实时值，才退回旧快照
             before = (prev.get(key) or {}).get("quota")
+            if before is None:
+                sibs = [k for k in results if k.split("::")[0] == base]
+                if len(sibs) == 1:      # 只在该站只有一个账号时才用站点级旧值
+                    before = (prev.get(base) or {}).get("quota")
+        detail = ""
         if before is not None and int(before) != int(after):
-            lines.append(f"{name}${int(before) / 500000:,.2f} → ${cur:,.2f}")
-        else:
-            lines.append(f"{name}${cur:,.2f}")
+            detail = f"签到前 ${int(before) / 500000:,.2f}"
+        items.append({"tag": tag, "text": f"${int(after) / 500000:,.2f}",
+                      "detail": detail, "amount": True})
     title = (f"签到完成 {ok_n}/{len(results)}" if ok_n == len(results)
              else f"签到 {ok_n}/{len(results)}，有站点失败")
-    return title, "||".join(lines)
+    return title, items
 
 
 def main(argv=None) -> int:
