@@ -702,6 +702,20 @@ def save_token_to_config(key: str, token: str) -> None:
         _log(f"[{key}] 令牌写入失败：{exc}")
 
 
+def save_account_field(key: str, field: str, value) -> None:
+    """把 user_id 这类小字段写回当前账号，下次请求就能带上 New-Api-User。"""
+    if not value:
+        return
+    cfg = load_config()
+    _account_holder(cfg, key)[field] = value
+    tmp = CONFIG_PATH.with_suffix(".json.tmp")
+    try:
+        tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, CONFIG_PATH)
+    except OSError:
+        pass
+
+
 def save_cookies_to_config(key: str, cookies: list[dict]) -> str:
     """把浏览器里拿到的 cookie 写进 config.json，之后就能走接口模式。"""
     parts = [f"{c['name']}={c['value']}" for c in cookies if c.get("name")]
@@ -1005,6 +1019,14 @@ def ensure_session(site, key: str, cfg: dict):
                 save_token_to_config(key, tok)
             save_cookies_to_config(
                 key, [{"name": k, "value": v} for k, v in site.cookies.items()])
+            # /api/log/self?type=3 这类管理查询必须带 New-Api-User，
+            # 登录后把 id 落到 config，下次建 Site 就有
+            if not site.user_id:
+                me = site.me() or {}
+                if me.get("id"):
+                    site.user_id = me["id"]
+            if site.user_id:
+                save_account_field(key, "user_id", str(site.user_id))
         return ok, msg
 
     if mode == "cookie":
