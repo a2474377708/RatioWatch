@@ -1633,11 +1633,11 @@ def signin_items(results: dict, prev: dict | None = None) -> tuple[str, list]:
                 sibs = [k for k in results if k.split("::")[0] == base]
                 if len(sibs) == 1:      # 只在该站只有一个账号时才用站点级旧值
                     before = (prev.get(base) or {}).get("quota")
-        detail = ""
+        text = f"${int(after) / 500000:,.2f}"
         if before is not None and int(before) != int(after):
-            detail = f"签到前 ${int(before) / 500000:,.2f}"
-        items.append({"tag": tag, "text": f"${int(after) / 500000:,.2f}",
-                      "detail": detail, "amount": True})
+            text = (f"${int(before) / 500000:,.2f} → "
+                    f"${int(after) / 500000:,.2f}")
+        items.append({"tag": tag, "text": text, "amount": True})
     title = (f"签到完成 {ok_n}/{len(results)}" if ok_n == len(results)
              else f"签到 {ok_n}/{len(results)}，有站点失败")
     return title, items
