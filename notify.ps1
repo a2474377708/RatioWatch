@@ -39,6 +39,8 @@ public class QWin {
         int X, int Y, int cx, int cy, uint uFlags);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll")] public static extern int GetClassLong(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll")] public static extern uint SetClassLong(IntPtr hWnd, int nIndex, int dwNewLong);
     [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(
         IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
@@ -170,24 +172,70 @@ $form.BackColor = [System.Drawing.Color]::White
 $form.TopMost = [bool]$TopMost
 $form.ShowInTaskbar = $false
 
+# 无边框窗体加一层系统投影，卡片才不像贴纸
+$form.Add_HandleCreated({
+    try {
+        $cs = [QWin]::GetClassLong($form.Handle, -26)          # GCL_STYLE
+        [void][QWin]::SetClassLong($form.Handle, -26, ($cs -bor 0x20000))   # CS_DROPSHADOW
+    } catch { }
+})
+
 $titleH = [System.Windows.Forms.TextRenderer]::MeasureText(
     $Title, $fontTitle, (New-Object System.Drawing.Size($innerW, 0)), "WordBreak").Height
 
-$y = 16
+$y = 18
 $controls = @()
 
-# 顶部标题
+# 标题前的状态圆点（替代原来那根粗色条，更轻）
+$dotSize = 9
+$dot = New-Object System.Windows.Forms.Panel
+$dot.Size = New-Object System.Drawing.Size($dotSize, $dotSize)
+$dot.Location = New-Object System.Drawing.Point($padL, ($y + 7))
+$dot.BackColor = [System.Drawing.Color]::White
+$dSize = $dotSize
+$dot.Add_Paint({
+    param($sender, $ev)
+    $ev.Graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $b = New-Object System.Drawing.SolidBrush($accentColor)
+    $ev.Graphics.FillEllipse($b, 0, 0, ($dSize - 1), ($dSize - 1))
+    $b.Dispose()
+}.GetNewClosure())
+$form.Controls.Add($dot)
+$controls += $dot
+
+# 标题（深色，圆点在左）
+$titleX = $padL + 16
+$titleW3 = $innerW - 16
+$titleH = [System.Windows.Forms.TextRenderer]::MeasureText(
+    $Title, $fontTitle, (New-Object System.Drawing.Size($titleW3, 0)), "WordBreak").Height
+
 $lblTitle = New-Object System.Windows.Forms.Label
 $lblTitle.Text = $Title
 $lblTitle.Font = $fontTitle
-$lblTitle.ForeColor = $accentColor
+$lblTitle.ForeColor = $ink
 $lblTitle.BackColor = [System.Drawing.Color]::White
 $lblTitle.AutoSize = $false
-$lblTitle.Size = New-Object System.Drawing.Size($innerW, $titleH)
-$lblTitle.Location = New-Object System.Drawing.Point($padL, $y)
+$lblTitle.Size = New-Object System.Drawing.Size($titleW3, $titleH)
+$lblTitle.Location = New-Object System.Drawing.Point($titleX, $y)
 $form.Controls.Add($lblTitle)
 $controls += $lblTitle
-$y += $titleH + 10
+
+# 右上角时间
+$nowText = (Get-Date).ToString("HH:mm")
+$nowW = [System.Windows.Forms.TextRenderer]::MeasureText($nowText, $fontTag).Width + 4
+$lblTime = New-Object System.Windows.Forms.Label
+$lblTime.Text = $nowText
+$lblTime.Font = $fontTag
+$lblTime.ForeColor = $dim
+$lblTime.BackColor = [System.Drawing.Color]::White
+$lblTime.AutoSize = $false
+$lblTime.TextAlign = "TopRight"
+$lblTime.Size = New-Object System.Drawing.Size($nowW, 16)
+$lblTime.Location = New-Object System.Drawing.Point(($cardW - $padL - $nowW), ($y + 3))
+$form.Controls.Add($lblTime)
+$controls += $lblTime
+
+$y += $titleH + 12
 
 if ($items.Count -gt 0) {
     # 行式：彩色标签 + 加粗标题 + 灰色详情（跟面板一致）
@@ -232,24 +280,38 @@ if ($items.Count -gt 0) {
             $rowText, $fontRowUse, (New-Object System.Drawing.Size($titleW2, 0)), "WordBreak").Height
         $chipTop = $y + [Math]::Max(0, [int](($rowH - 24) / 2))   # 胶囊与文字垂直居中
 
-        $chip = New-Object System.Windows.Forms.Label
-        $chip.Text = $tagText
-        $chip.Font = $fontTag
-        $chip.BackColor = $chipBg
-        $chip.ForeColor = $chipFg
-        $chip.AutoSize = $false
-        $chip.TextAlign = "MiddleCenter"
-        $chip.Size = New-Object System.Drawing.Size($tagW, 24)
-        $chip.Location = New-Object System.Drawing.Point($padL, $chipTop)
-        $chipRound = New-Object System.Drawing.Drawing2D.GraphicsPath
-        $chipRound.AddArc(0, 0, 24, 24, 180, 90)
-        $chipRound.AddArc($tagW - 24, 0, 24, 24, 270, 90)
-        $chipRound.AddArc($tagW - 24, 0, 24, 24, 0, 90)
-        $chipRound.AddArc(0, 0, 24, 24, 90, 90)
-        $chipRound.CloseFigure()
-        $chip.Region = New-Object System.Drawing.Region($chipRound)
-        $form.Controls.Add($chip)
-        $controls += $chip
+        # 胶囊用 Panel 自绘：Label + Region 在部分渲染路径下圆角会丢，画出来才是稳的
+        $chipH = 24
+        $chipBox = New-Object System.Windows.Forms.Panel
+        $chipBox.Size = New-Object System.Drawing.Size($tagW, $chipH)
+        $chipBox.Location = New-Object System.Drawing.Point($padL, $chipTop)
+        $chipBox.BackColor = [System.Drawing.Color]::White
+        $cW = $tagW; $cH = $chipH; $cText = $tagText
+        $cBg = $chipBg; $cFg = $chipFg; $cFont = $fontTag
+        $chipBox.Add_Paint({
+            param($sender, $ev)
+            $g = $ev.Graphics
+            $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+            $d = [Math]::Min($cH, 24)
+            $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+            $path.AddArc(0, 0, $d, $d, 180, 90)
+            $path.AddArc($cW - $d, 0, $d, $d, 270, 90)
+            $path.AddArc($cW - $d, $cH - $d, $d, $d, 0, 90)
+            $path.AddArc(0, $cH - $d, $d, $d, 90, 90)
+            $path.CloseFigure()
+            $fill = New-Object System.Drawing.SolidBrush($cBg)
+            $g.FillPath($fill, $path)
+            $fill.Dispose()
+            $sf = New-Object System.Drawing.StringFormat
+            $sf.Alignment = [System.Drawing.StringAlignment]::Center
+            $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+            $tb = New-Object System.Drawing.SolidBrush($cFg)
+            $rect = New-Object System.Drawing.RectangleF(0, 0, $cW, $cH)
+            $g.DrawString($cText, $cFont, $tb, $rect, $sf)
+            $tb.Dispose(); $sf.Dispose(); $path.Dispose()
+        }.GetNewClosure())
+        $form.Controls.Add($chipBox)
+        $controls += $chipBox
 
         $lblRow = New-Object System.Windows.Forms.Label
         $lblRow.Text = $rowText
@@ -340,17 +402,10 @@ $geo.AddArc(0, $cardH - $r * 2, $r * 2, $r * 2, 90, 90)
 $geo.CloseFigure()
 $form.Region = New-Object System.Drawing.Region($geo)
 
-$strip = New-Object System.Windows.Forms.Panel
-$strip.Location = New-Object System.Drawing.Point(0, 0)
-$strip.Size = New-Object System.Drawing.Size(5, $cardH)
-$strip.BackColor = $accentColor
-$form.Controls.Add($strip)
-
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $form.Location = New-Object System.Drawing.Point(($wa.Right - $cardW - 16), ($wa.Bottom - $cardH - 16))
 
 foreach ($c in $controls) { $c.Add_Click({ $form.Close() }) }
-$strip.Add_Click({ $form.Close() })
 $form.Add_Click({ $form.Close() })
 
 $form.Add_Shown({
