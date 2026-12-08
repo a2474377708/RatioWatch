@@ -50,8 +50,13 @@ def _powershell() -> str:
 
 
 def notify(title: str, body: str = "", seconds: int = 0, shot: str = "",
-           strong: bool = False, accent: str = "#0F8A4D", items=None) -> str:
-    """弹出角落卡片，返回 card / none。seconds=0 表示一直留着直到点击。"""
+           strong: bool = False, accent: str = "#0F8A4D", items=None,
+           kind: str = "other") -> str:
+    """弹出角落卡片，返回 card / none。seconds=0 表示一直留着直到点击。
+
+    kind 用来区分卡片类型（signin / price / other）：同类型的新卡会顶掉旧卡，
+    不同类型可以同时在屏幕上，免得签到结果被变动提醒挤掉。
+    """
     ps = _powershell()
     if not ps or not SCRIPT.exists():
         _log(f"[none] {title} | {body}")
@@ -62,7 +67,8 @@ def notify(title: str, body: str = "", seconds: int = 0, shot: str = "",
     tmpdir = Path(os.environ.get("TEMP", str(BASE_DIR)))
     payload_path = tmpdir / f"quiet-notify-{stamp}.json"
     payload = {"title": title, "accent": accent,
-               "topmost": bool(strong), "force": bool(strong)}
+               "topmost": bool(strong), "force": bool(strong),
+               "kind": kind or "other"}
     if items:
         payload["items"] = items          # 行式：彩色标签 + 标题 + 详情
     else:
@@ -114,6 +120,7 @@ def main() -> int:
     ap.add_argument("--strong", action="store_true", help="强提醒：置顶并抢焦点")
     ap.add_argument("--accent", default="#0F8A4D", help="左侧竖条与标题颜色")
     ap.add_argument("--items", default="", help="JSON 数组：[{tag,text,detail}]")
+    ap.add_argument("--kind", default="other", help="卡片类型：signin / price / other")
     ap.add_argument("--debug", action="store_true", help="前台运行并打印脚本输出")
     args = ap.parse_args()
 
@@ -138,7 +145,7 @@ def main() -> int:
 
     items = json.loads(args.items) if args.items else None
     how = notify(title, body, args.seconds, args.shot, args.strong,
-                 args.accent, items)
+                 args.accent, items, args.kind)
     print(f"通知方式：{how}")
     return 0
 

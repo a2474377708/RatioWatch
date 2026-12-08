@@ -7,7 +7,8 @@
     [string]$Json = "",
     [switch]$TopMost,
     [switch]$Force,
-    [string]$Accent = "#0F8A4D"
+    [string]$Accent = "#0F8A4D",
+    [string]$Kind = "other"
 )
 
 $items = @()
@@ -21,6 +22,7 @@ if ($Json -ne "" -and (Test-Path $Json)) {
     if ($cfg.accent)  { $Accent = $cfg.accent }
     if ($cfg.topmost) { $TopMost = [switch]$true }
     if ($cfg.force)   { $Force   = [switch]$true }
+    if ($cfg.kind)    { $Kind    = [string]$cfg.kind }
     if ($cfg.items)   { $items  = @($cfg.items) }
 }
 
@@ -53,21 +55,57 @@ public class QWin {
 [void][QWin]::SetProcessDPIAware()
 
 # ---------------------------------------------------------------
-# 同一时间只保留最新一张卡片：新通知来了就把上一张关掉（连它的托盘图标一起收走），
-# 否则提醒一多会堆一屏幕、托盘里也一堆铃铛。
+# 卡片按时间依次叠在右下角：互不顶掉，最多留 3 张，超过就把最旧的收走。
+# 每张卡片登记自己的 pid / 序号 / 顶部坐标，新卡据此往上垒，不会互相盖住。
 # ---------------------------------------------------------------
 $lockFile = Join-Path $PSScriptRoot ".card.lock"
+$MAX_CARDS = 3
+$script:cardKind = if ($Kind) { $Kind } else { "other" }
+$script:stack = @()
+
 try {
     if (Test-Path $lockFile) {
-        $oldPid = 0
-        [void][int]::TryParse((Get-Content -Raw -Path $lockFile -ErrorAction SilentlyContinue), [ref]$oldPid)
-        if ($oldPid -gt 0 -and $oldPid -ne $PID) {
-            $old = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
-            if ($old -and $old.ProcessName -eq "powershell") { Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue }
+        $raw = Get-Content -Raw -Path $lockFile -ErrorAction SilentlyContinue
+        if ($raw) {
+            # 兼容老版本：文件里只有一个 pid 数字
+            if ($raw.Trim() -match '^\d+$') {
+                $script:stack = @()
+            } else {
+                $parsed = $raw | ConvertFrom-Json
+                foreach ($c in @($parsed)) {
+                    if ($null -ne $c.pid) {
+                        $script:stack += [pscustomobject]@{
+                            pid = [int]$c.pid
+                            kind = [string]$c.kind
+                            seq = [int]$c.seq
+                            top = [int]$c.top
+                            height = [int]$c.height
+                        }
+                    }
+                }
+            }
         }
     }
-    Set-Content -Path $lockFile -Value $PID -Encoding ASCII
-} catch { }
+} catch { $script:stack = @() }
+
+# 去掉已经退出的
+$alive = @()
+foreach ($c in $script:stack) {
+    $p = Get-Process -Id $c.pid -ErrorAction SilentlyContinue
+    if ($p -and $p.ProcessName -eq "powershell") { $alive += $c }
+}
+$alive = @($alive | Sort-Object seq)
+
+# 超过上限：收走最旧的那张
+while ($alive.Count -ge $MAX_CARDS) {
+    $oldest = $alive[0]
+    Stop-Process -Id $oldest.pid -Force -ErrorAction SilentlyContinue
+    if ($alive.Count -le 1) { $alive = @() } else { $alive = @($alive[1..($alive.Count - 1)]) }
+}
+
+$script:stack = $alive
+$script:seqNext = 1
+foreach ($c in $alive) { if ($c.seq -ge $script:seqNext) { $script:seqNext = $c.seq + 1 } }
 
 # ---------------------------------------------------------------
 # 判断「现在是不是在玩游戏」——三层判定，任一成立即视为游戏：
@@ -465,7 +503,24 @@ $geo.CloseFigure()
 $form.Region = New-Object System.Drawing.Region($geo)
 
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$form.Location = New-Object System.Drawing.Point(($wa.Right - $cardW - 16), ($wa.Bottom - $cardH - 16))
+
+# 从右下角往上垒：先占最下面，已有卡片则叠到它上方
+$posY = $wa.Bottom - $cardH - 16
+foreach ($c in $script:stack) {
+    $cand = [int]$c.top - $cardH - 12
+    if ($cand -lt $posY) { $posY = $cand }
+}
+if ($posY -lt ($wa.Top + 8)) { $posY = $wa.Top + 8 }
+$form.Location = New-Object System.Drawing.Point(($wa.Right - $cardW - 16), $posY)
+
+# 登记自己，后来的卡片会往我上面叠
+try {
+    $list = @($script:stack) + @([pscustomobject]@{
+        pid = $PID; kind = $script:cardKind; seq = $script:seqNext
+        top = $posY; height = $cardH
+    })
+    ($list | ConvertTo-Json -Compress -Depth 4) | Set-Content -Path $lockFile -Encoding UTF8
+} catch { }
 
 foreach ($c in $controls) { $c.Add_Click({ $form.Close() }) }
 $form.Add_Click({ $form.Close() })
@@ -491,26 +546,25 @@ $form.Add_Shown({
             Start-Sleep -Milliseconds 80
             [void][QWin]::SetForegroundWindow($prev)
         }
-        # weak_demote_seconds > 0 时：N 秒后自己退到当前窗口后面（不消失，仍可点）
-        if ($script:weakDemote -gt 0) {
-            $dm = New-Object System.Windows.Forms.Timer
-            $dm.Interval = $script:weakDemote * 1000
-            $dm.Add_Tick({
-                $dm.Stop()
-                try {
-                    $form.TopMost = $false
-                    $fg3 = [QWin]::GetForegroundWindow()
-                    if ($fg3 -ne [IntPtr]::Zero) {
-                        [void][QWin]::SetWindowPos($form.Handle, $fg3, 0, 0, 0, 0,
-                            0x0001 -bor 0x0002 -bor 0x0010)
-                    }
-                    Add-Content -Path (Join-Path $PSScriptRoot "notify.log") `
-                        -Value ("{0} [demoted] {1}s" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $script:weakDemote) -Encoding UTF8
-                } catch { }
-            })
-            $dm.Start()
-        }
+        # 卡片不再自动退到后面：就停在右下角，直到你点掉它或被更新的卡片顶替
     }
+})
+
+# 关闭时把自己从堆叠列表里摘掉，后面的卡片据此重新计算位置
+$form.Add_FormClosed({
+    try {
+        if (Test-Path $lockFile) {
+            $raw = Get-Content -Raw -Path $lockFile -ErrorAction SilentlyContinue
+            if ($raw -and $raw.Trim() -notmatch '^\d+$') {
+                $list = @($raw | ConvertFrom-Json) | Where-Object { [int]$_.pid -ne $PID }
+                if (@($list).Count -gt 0) {
+                    (@($list) | ConvertTo-Json -Compress -Depth 4) | Set-Content -Path $lockFile -Encoding UTF8
+                } else {
+                    Remove-Item $lockFile -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    } catch { }
 })
 
 $keep = New-Object System.Windows.Forms.Timer

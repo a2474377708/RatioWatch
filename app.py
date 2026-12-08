@@ -1332,7 +1332,7 @@ def maybe_alert(events: list[dict]) -> None:
         return
     title = f"检测到 {len(hits)} 项变动"
     _log(f"[notify] {title}｜{rows[0]['text']}")
-    notify_system(title, strong=strong, accent="#D93F3F", items=rows)
+    notify_system(title, strong=strong, accent="#D93F3F", items=rows, kind="price")
 
 
 # ------------------------------------------------------------------ 主流程
@@ -1464,7 +1464,7 @@ def main_signin(argv=None) -> int:
             title, items = signin_items(results, prev_quota)
             _log(f"[notify] {title}｜" + " / ".join(
                 f"{it['tag']} {it['text']}" for it in items))
-            notify_system(title, "", strong=strong, items=items)
+            notify_system(title, "", strong=strong, items=items, kind="signin")
         return 0 if not bad else 1
     return 0
 
@@ -1759,13 +1759,17 @@ def install_tasks() -> int:
 
 
 def notify_system(title: str, body: str = "", strong: bool = False,
-                  accent: str = "#0F8A4D", items=None) -> str:
-    """弹一张角落卡片；items 给定时按「标签 + 标题 + 详情」行式渲染。"""
+                  accent: str = "#0F8A4D", items=None, kind: str = "other") -> str:
+    """弹一张角落卡片；items 给定时按「标签 + 标题 + 详情」行式渲染。
+
+    kind 区分卡片类型：同类型新卡顶掉旧卡，不同类型共存（签到不被变动挤掉）。
+    """
     script = BASE_DIR / "notify.py"
     if not script.exists():
         return "missing"
     exe = _pythonw() if sys.platform == "win32" else sys.executable
-    cmd = [exe, "-X", "utf8", str(script), "--title", title, "--accent", accent]
+    cmd = [exe, "-X", "utf8", str(script), "--title", title, "--accent", accent,
+           "--kind", kind]
     if items:
         cmd += ["--items", json.dumps(items, ensure_ascii=False)]
     else:
