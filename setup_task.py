@@ -271,12 +271,11 @@ def main() -> int:
 
     ap.add_argument("--times", nargs="+",
                     default=sched.get("signin") or ["09:05", "21:05"])
-    # 兼容旧配置：旧版 watch_every 存小时（1~24），新版存分钟（自己填，推荐 60 以上）
+    # watch_every 统一按分钟解释（15 就是 15 分钟；旧的小时制配置早就不用了，
+    # 保留「<=24 就乘 60」会把 15 分钟误判成 15 小时）
     raw_every = sched.get("watch_every") or 60
     try:
-        every_default = int(round(float(raw_every)))
-        if every_default <= 24:                # 旧版小时制 → 换成分钟
-            every_default *= 60
+        every_default = max(5, int(round(float(raw_every))))
     except (TypeError, ValueError):
         every_default = 60
     ap.add_argument("--every", type=int,

@@ -1547,39 +1547,50 @@ def fetch_admin_log_events(key: str, spec: dict, state: dict,
                            timeout: int) -> list[dict]:
     """顺带看一眼管理类日志（管理员加/减额度），把金额写成事件。
 
-    日志接口只保留最近几天，所以按 id 去重：第一次跑只记基线，不发事件，
-    免得一上来就把历史记录全弹一遍。站点不支持这个接口时静默跳过。
+    去重按 created_at 时间戳：日志的 id 是全局流水号（跨用户），大小和时间无关，
+    按 id 去重会把新记录当成旧的漏掉 —— 12-08 那条 $103.11 就是这么漏的。
+    首次运行只记基线，不把历史记录全弹一遍。
     """
     store = state.setdefault("admin_log", {})
-    last_id = int(store.get(key) or 0)
+    prev = store.get(key)
+    if isinstance(prev, dict):
+        last_ts = int(prev.get("ts") or 0)
+    elif isinstance(prev, (int, float)) and prev:
+        last_ts = 0                      # 旧格式存的是 id，直接重建基线
+    else:
+        last_ts = 0
+
     try:
         site = Site(key, spec, timeout)
         site.status()
         ok, _err = ensure_session(site, key, site_config(key))
         if not ok:
+            _log(f"[{key}] 管理日志跳过：会话未建立（{_err}）")
             return []
         reply = site.call("/api/log/self?p=1&page_size=20&type=3")
-        data = ((reply.json() or {}).get("data") or {})
-        items = data.get("items") or []
-    except Exception:                                  # noqa: BLE001
+        body = reply.json() or {}
+        if not body.get("success", True):
+            _log(f"[{key}] 管理日志被拒：{body.get('message') or '未知'}")
+            return []
+        items = ((body.get("data") or {}).get("items") or [])
+    except Exception as exc:                           # noqa: BLE001
+        _log(f"[{key}] 管理日志查询异常：{type(exc).__name__}: {exc}")
         return []
     if not items:
         return []
 
-    ids = [int(x.get("id") or 0) for x in items]
-    newest = max(ids)
-    if last_id == 0:                    # 首次只建基线
-        store[key] = newest
-        return []
-    fresh = [x for x in items if int(x.get("id") or 0) > last_id]
-    store[key] = max(newest, last_id)
-    if not fresh:
+    stamps = [int(x.get("created_at") or 0) for x in items]
+    newest_ts = max(stamps)
+    if last_ts == 0:                     # 首次只建基线
+        store[key] = {"ts": newest_ts}
         return []
 
-    events = []
-    for x in sorted(fresh, key=lambda r: int(r.get("id") or 0)):
-        events.append(_admin_log_to_event(x, key))
-    return events
+    fresh = [x for x in items if int(x.get("created_at") or 0) > last_ts]
+    store[key] = {"ts": max(newest_ts, last_ts)}
+    if not fresh:
+        return []
+    return [_admin_log_to_event(x, key)
+            for x in sorted(fresh, key=lambda r: int(r.get("created_at") or 0))]
 
 
 def main_watch(argv=None) -> int:
