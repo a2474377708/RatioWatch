@@ -1172,7 +1172,8 @@ def diff_snapshot(site_key: str, old: dict, new: dict) -> list[dict]:
         a, b = old_groups.get(name), new_groups.get(name)
 
         if not known_before and known_now:
-            detail = f"新增 {name} {_fmt(b)}" if b is not None else f"新增 {name}（暂无倍率）"
+            detail = (f"新增 {name} {_fmt(b)}" if b is not None
+                      else f"{name}（仅模型标签，无倍率记录）")
             events.append(_event(site_key, "group_new", f"新增分组 {name}", detail, "info"))
         elif known_before and not known_now:
             events.append(_event(site_key, "group_gone", f"分组消失 {name}",
@@ -1272,7 +1273,8 @@ def maybe_alert(events: list[dict]) -> None:
         ("新增模型", {"model_new"}),
         ("模型下线", {"model_gone"}),
         ("价格变动", {"model_ratio", "model_groups"}),
-        ("用户组倍率变动", {"group_ratio", "group_new", "group_gone", "user_group"}),
+        ("用户组倍率变动", {"group_ratio", "user_group"}),
+        ("可用分组变动", {"group_new", "group_gone"}),
         ("额度调整", {"quota"}),
     )
 
