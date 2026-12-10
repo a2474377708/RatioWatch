@@ -1147,12 +1147,9 @@ def _price_of(m: dict, field: str, gmul: float) -> float | None:
 def diff_snapshot(site_key: str, old: dict, new: dict) -> list[dict]:
     events: list[dict] = []
 
-    # 1) 分组：倍率 / 增删（倍率表、中文标签、模型的 enable_groups 三处合起来看）
+    # 1) 分组倍率（只看倍率表里真实存在的组；站点上新分组、模型标签变化一律不报）
     old_groups, new_groups = old.get("groups") or {}, new.get("groups") or {}
     old_labels, labels = old.get("group_labels") or {}, new.get("group_labels") or {}
-    old_known = set(old.get("known_groups") or [])
-    new_known = set(new.get("known_groups") or [])
-    legacy = "known_groups" not in old          # 老基线没这个字段，别误报「新增分组」
 
     old_ug = (old.get("user_group") or "").strip()
     new_ug = (new.get("user_group") or "").strip()
@@ -1161,24 +1158,11 @@ def diff_snapshot(site_key: str, old: dict, new: dict) -> list[dict]:
     moved = bool(old_ug and new_ug and old_ug != new_ug)   # 自己换组了
     own_group_names = {g for g in (old_ug, new_ug) if g}
 
-    for name in sorted(set(old_groups) | set(new_groups) | set(old_labels)
-                       | set(labels) | old_known | new_known):
+    for name in sorted(set(old_groups) | set(new_groups) | set(old_labels) | set(labels)):
         if name in own_group_names:
             continue                             # 自己所在的组由下面的 user_group 事件统一表述
-        known_before = (name in old_groups or name in old_labels
-                        or (not legacy and name in old_known))
-        known_now = (name in new_groups or name in labels
-                     or (not legacy and name in new_known))
         a, b = old_groups.get(name), new_groups.get(name)
-
-        if not known_before and known_now:
-            detail = (f"新增 {name} {_fmt(b)}" if b is not None
-                      else f"{name}（仅模型标签，无倍率记录）")
-            events.append(_event(site_key, "group_new", f"新增分组 {name}", detail, "info"))
-        elif known_before and not known_now:
-            events.append(_event(site_key, "group_gone", f"分组消失 {name}",
-                                 f"{name} {_fmt(a)} → 消失", "warn"))
-        elif a != b:
+        if a != b:
             level = "good" if (isinstance(b, (int, float)) and isinstance(a, (int, float))
                                and b < a) else "warn"
             events.append(_event(site_key, "group_ratio", f"分组倍率变化 {name}",
@@ -1273,8 +1257,7 @@ def maybe_alert(events: list[dict]) -> None:
         ("新增模型", {"model_new"}),
         ("模型下线", {"model_gone"}),
         ("价格变动", {"model_ratio", "model_groups"}),
-        ("用户组倍率变动", {"group_ratio", "user_group"}),
-        ("可用分组变动", {"group_new", "group_gone"}),
+        ("用户组变动", {"group_ratio", "user_group"}),
         ("额度调整", {"quota"}),
     )
 
@@ -1522,9 +1505,17 @@ def fetch_balance_events(key: str, spec: dict, state: dict,
 
 
 def _admin_log_to_event(item: dict, key: str) -> dict:
-    """把一条管理日志转成通知事件：标题精简，金额单独算一个 +/−$x.xx。"""
+    """把一条管理日志转成通知事件：先认分组变更，再认额度增减。"""
     content = str(item.get("content") or "").strip()
     low = content.lower()
+
+    # 用户分组变更：日志原文是「用户分组从 default 变更为 core」
+    g = re.search(r"用户分组从\s*(\S+?)\s*(?:变更为|更改为|改为)\s*(\S+)", content)
+    if g:
+        before, after = g.group(1), g.group(2)
+        return _event(key, "user_group", "用户分组变更",
+                      f"{before} → {after}", "warn")
+
     quota = int(item.get("quota") or 0)
     amount = None
     m = re.search(r"[￥$＄]\s*([\d,]+(?:\.\d+)?)", content)
