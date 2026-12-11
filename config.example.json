@@ -72,9 +72,8 @@
       "model_gone",
       "model_ratio",
       "group_ratio",
-      "group_new",
-      "group_gone",
-      "user_group"
+      "user_group",
+      "quota"
     ]
   }
 }
